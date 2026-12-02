@@ -707,6 +707,24 @@ pub fn run() {
                 }
             }
 
+            // Per-display indicators: create/close one indicator window per monitor when
+            // "Show on all displays" is on. Re-checked when settings change and every 2s
+            // to follow monitors being plugged in or unplugged.
+            window::sync_indicator_windows(app.handle());
+            {
+                let handle = app.handle().clone();
+                app.listen("settings-changed", move |_| {
+                    let h = handle.clone();
+                    let _ = handle.run_on_main_thread(move || window::sync_indicator_windows(&h));
+                });
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let h = handle.clone();
+                    let _ = handle.run_on_main_thread(move || window::sync_indicator_windows(&h));
+                });
+            }
+
             // Set up click overlay window (hidden initially)
             if let Some(click_overlay) = app.get_webview_window("click-overlay") {
                 if let Err(e) = setup_click_overlay_window(&click_overlay) {

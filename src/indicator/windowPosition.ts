@@ -22,18 +22,26 @@ function computeIndicatorHeight(rows: RowItem[], scale: number): number {
   return Math.round(totalHeight * scale) + 9
 }
 
+/// Which display this indicator window belongs to: "indicator" is the main display (0),
+/// "indicator-N" is display N (created by the backend when "Show on all displays" is on).
+function displayIndexForWindow(label: string): number {
+  if (label === "indicator") return 0
+  const n = Number(label.replace(/^indicator-/, ""))
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
 export async function applyWindowSettings(settings: Settings): Promise<void> {
   const window = getCurrentWindow()
+  const displayIndex = displayIndexForWindow(window.label)
 
-  if (!settings.enabled || !settings.indicator_visible) {
+  if (
+    !settings.enabled ||
+    !settings.indicator_visible ||
+    (displayIndex > 0 && !settings.indicator_all_displays)
+  ) {
     await window.hide()
     return
   }
-  // Only show if currently hidden to avoid stealing focus from other windows
-  if (!(await window.isVisible())) {
-    await window.show()
-  }
-
   const scale = settings.indicator_size
   const rows: RowItem[] = settings.indicator_rows ?? [{ type: "ModeChar", size: 2 }]
 
@@ -41,15 +49,19 @@ export async function applyWindowSettings(settings: Settings): Promise<void> {
   const height = computeIndicatorHeight(rows, scale)
 
   const monitors = await availableMonitors()
-  const monitor = monitors[0]
+  const monitor = monitors[displayIndex]
 
   if (!monitor) {
-    console.error("No monitor found!")
+    // Display was unplugged; the backend closes this window shortly.
+    await window.hide()
     return
   }
 
   const screenWidth = monitor.size.width / monitor.scaleFactor
   const screenHeight = monitor.size.height / monitor.scaleFactor
+  // Top-left corner of this display in global logical coordinates (0,0 for the main display).
+  const originX = monitor.position.x / monitor.scaleFactor
+  const originY = monitor.position.y / monitor.scaleFactor
   const padding = 20
 
   const { x, y } = calculatePosition(
@@ -65,9 +77,14 @@ export async function applyWindowSettings(settings: Settings): Promise<void> {
 
   try {
     await window.setSize(new LogicalSize(width, height))
-    await window.setPosition(new LogicalPosition(Math.round(x), Math.round(y)))
+    await window.setPosition(new LogicalPosition(Math.round(originX + x), Math.round(originY + y)))
   } catch (err) {
     console.error("Failed to apply window settings:", err)
+  }
+
+  // Only show if currently hidden to avoid stealing focus from other windows
+  if (!(await window.isVisible())) {
+    await window.show()
   }
 }
 

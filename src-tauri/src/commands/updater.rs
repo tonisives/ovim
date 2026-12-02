@@ -1,6 +1,6 @@
 //! Update-related commands
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::updater;
 use crate::window;
@@ -27,9 +27,12 @@ pub fn restart_app(app: AppHandle) {
 /// Set whether the indicator window ignores mouse events
 #[tauri::command]
 pub fn set_indicator_clickable(app: AppHandle, clickable: bool) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("indicator") {
-        window::set_indicator_ignores_mouse(&window, !clickable)
-    } else {
-        Err("Indicator window not found".to_string())
+    let windows = window::indicator_windows(&app);
+    if windows.is_empty() {
+        return Err("Indicator window not found".to_string());
     }
+    for w in &windows {
+        window::set_indicator_ignores_mouse(w, !clickable)?;
+    }
+    Ok(())
 }

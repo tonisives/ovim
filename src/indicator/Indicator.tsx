@@ -40,8 +40,18 @@ export function Indicator() {
       await applyWindowSettings(event.payload)
     })
 
+    // Monitors plugged in/unplugged or rearranged: re-place this indicator on its display.
+    const unlistenDisplays = listen("indicator-displays-changed", async () => {
+      try {
+        await applyWindowSettings(await invoke<Settings>("get_settings"))
+      } catch (e) {
+        console.error("Failed to re-position indicator:", e)
+      }
+    })
+
     return () => {
       unlistenSettings.then((fn) => fn())
+      unlistenDisplays.then((fn) => fn())
     }
   }, [])
 
