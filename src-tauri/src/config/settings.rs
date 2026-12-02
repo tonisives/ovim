@@ -82,6 +82,9 @@ pub struct Settings {
     /// Whether the indicator window is visible
     #[serde(default = "default_true")]
     pub indicator_visible: bool,
+    /// Show the floating indicator on every connected display, not just the main one
+    #[serde(default)]
+    pub indicator_all_displays: bool,
     /// Show mode indicator in menu bar icon
     #[serde(default)]
     pub show_mode_in_menu_bar: bool,
@@ -155,6 +158,7 @@ impl Default for Settings {
             indicator_offset_x: 0,
             indicator_offset_y: 0,
             indicator_visible: true,
+            indicator_all_displays: false,
             show_mode_in_menu_bar: false,
             mode_colors: ModeColors::default(),
             indicator_font: default_font_family(),
