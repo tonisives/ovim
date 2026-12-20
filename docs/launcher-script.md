@@ -38,7 +38,7 @@ exec "$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
 
 ## Examples
 
-Ovim copies new examples to `~/Library/Application Support/ovim/samples/` on startup and leaves existing files alone. To contribute a launcher, add a script to [scripts/samples](../src-tauri/scripts/samples) and document its setup here.
+Ovim copies [bundled examples](../src-tauri/scripts/samples) to `~/Library/Application Support/ovim/samples/` on startup and leaves existing files alone. To share a launcher, put the script and setup notes in `docs/examples/` and link it here.
 
 ### Custom terminal
 
@@ -55,6 +55,8 @@ fi
 The [sample](../src-tauri/scripts/samples/custom-terminal.sh) works with terminals that accept a command and arguments. It reports the editor’s process ID to Ovim and starts Neovim with a live sync socket.
 
 Trigger Edit Popup from a text field. Use `:wq` to save or `:q!` to discard changes.
+
+For [Rex Quick Terminal](examples/rex-quick-terminal.sh), copy the script from GitHub and follow the instructions at the top of the file.
 
 ### Tmux Popup
 
