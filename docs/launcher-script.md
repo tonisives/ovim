@@ -5,7 +5,7 @@ In **Settings > Edit Popup > Config**, choose how Ovim starts the editor.
 - For a script that always opens the editor, set **Terminal** to **Custom terminal**. Ovim runs it once. If the script requests a fallback, the popup stops.
 - For a script with a fallback, select a terminal and check **Use custom launcher script**. The script can ask Ovim to open that terminal.
 
-Click **Edit Launcher Script** to edit `~/Library/Application Support/ovim/terminal-launcher.sh`. With **Custom terminal** selected, Ovim opens the script in your Mac’s text editor. The default script requests a fallback. [Set up your terminal](#custom-terminal) before using the shortcut.
+Click **Edit Launcher Script** to edit `~/Library/Application Support/ovim/terminal-launcher.sh`. With **Custom terminal** selected, Ovim opens the script in your Mac’s text editor. The [starter script](#custom-terminal) uses Alacritty as an example. Ovim leaves existing scripts untouched.
 
 ## Environment Variables
 
@@ -42,15 +42,17 @@ Ovim copies new examples to `~/Library/Application Support/ovim/samples/` on sta
 
 ### Custom terminal
 
-The [sample launcher](../src-tauri/scripts/samples/custom-terminal.sh) works with terminals that accept a command and its arguments. It runs Neovim and reports its process ID to Ovim.
+Choose **Custom terminal** and click **Edit Launcher Script**. On a new install, replace `alacritty -e` with your terminal command and flags. If you have Alacritty, you can test the script as written.
 
-1. Set **Editor** to **Neovim** and **Terminal** to **Custom terminal**.
-2. Click **Edit Launcher Script**. Add this line below the shebang, before the default fallback.
-3. Replace `alacritty -e` with your terminal’s command and flags. You can also use the line as written to test with Alacritty.
+If you already have a launcher, add this block below the shebang, before any fallback.
 
 ```bash
-exec "$HOME/Library/Application Support/ovim/samples/custom-terminal.sh" alacritty -e
+if [ "$OVIM_TERMINAL" = custom ]; then
+    exec "$HOME/Library/Application Support/ovim/samples/custom-terminal.sh" alacritty -e
+fi
 ```
+
+The [sample](../src-tauri/scripts/samples/custom-terminal.sh) works with terminals that accept a command and arguments. It reports the editor’s process ID to Ovim and starts Neovim with a live sync socket.
 
 Trigger Edit Popup from a text field. Use `:wq` to save or `:q!` to discard changes.
 

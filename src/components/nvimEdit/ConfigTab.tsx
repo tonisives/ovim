@@ -452,7 +452,7 @@ export function ConfigTab({
             </button>
           </div>
           <span className="hint">
-            {scriptOnly && "Your script must open the editor. "}
+            {scriptOnly && "Set your terminal command in "}
             ~/Library/Application Support/ovim/terminal-launcher.sh
           </span>
         </div>
