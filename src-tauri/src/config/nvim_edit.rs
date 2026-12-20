@@ -84,6 +84,8 @@ pub struct NvimEditSettings {
     /// Use this if the terminal is not found automatically
     #[serde(default)]
     pub terminal_path: String,
+    /// Local filename for Custom terminal. Empty selects terminal-launcher.sh.
+    pub custom_launcher: String,
     /// Editor type: "neovim", "vim", "helix", or "custom"
     #[serde(default)]
     pub editor: EditorType,
@@ -132,6 +134,7 @@ impl Default for NvimEditSettings {
             },
             terminal: "alacritty".to_string(),
             terminal_path: "".to_string(), // Empty means auto-detect
+            custom_launcher: String::new(),
             editor: EditorType::default(),
             nvim_path: "".to_string(), // Empty means use editor type's default
             popup_mode: true,
@@ -148,6 +151,14 @@ impl Default for NvimEditSettings {
 }
 
 impl NvimEditSettings {
+    pub fn launcher_name(&self) -> &str {
+        if self.terminal.eq_ignore_ascii_case("custom") {
+            &self.custom_launcher
+        } else {
+            ""
+        }
+    }
+
     pub fn should_prewarm(&self) -> bool {
         self.prewarm_terminal && self.terminal == "alacritty" && !self.use_custom_script
     }
@@ -286,6 +297,17 @@ impl NvimEditSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_custom_terminal_uses_the_selected_download() {
+        let mut settings: NvimEditSettings = serde_yml::from_str("terminal: custom").unwrap();
+        assert_eq!(settings.launcher_name(), "");
+        settings.custom_launcher = "example.sh".into();
+        assert_eq!(settings.launcher_name(), "example.sh");
+        settings.terminal = "alacritty".into();
+        settings.use_custom_script = true;
+        assert_eq!(settings.launcher_name(), "");
+    }
 
     #[test]
     fn prewarmed_alacritty_cannot_bypass_a_launcher() {

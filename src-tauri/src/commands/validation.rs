@@ -46,9 +46,13 @@ pub fn is_executable(path: &str) -> bool {
 }
 
 /// Check if a terminal can be run (handles AppleScript-based terminals)
-pub fn validate_terminal(terminal_type: &str, terminal_path: &str) -> (bool, String, Option<String>) {
+pub fn validate_terminal(
+    terminal_type: &str,
+    terminal_path: &str,
+    custom_launcher: &str,
+) -> (bool, String, Option<String>) {
     if terminal_type == "custom" {
-        let path = match ensure_launcher_script() {
+        let path = match ensure_launcher_script(custom_launcher) {
             Ok(path) => path,
             Err(e) => return (false, String::new(), Some(e)),
         };
@@ -189,11 +193,12 @@ pub fn validate_editor(editor_type: &str, editor_path: &str) -> (bool, String, O
 pub fn validate_nvim_edit_paths(
     terminal_type: String,
     terminal_path: String,
+    custom_launcher: String,
     editor_type: String,
     editor_path: String,
 ) -> PathValidation {
     let (terminal_valid, terminal_resolved, terminal_error) =
-        validate_terminal(&terminal_type, &terminal_path);
+        validate_terminal(&terminal_type, &terminal_path, &custom_launcher);
 
     let (editor_valid, editor_resolved, editor_error) =
         validate_editor(&editor_type, &editor_path);

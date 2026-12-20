@@ -138,3 +138,101 @@
   background: var(--error-bg);
   color: var(--error-color);
 }
+
+.community-scripts {
+  margin: auto;
+  color-scheme: light dark;
+  width: min(580px, 94vw);
+  max-height: 90vh;
+  padding: 20px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.2);
+}
+
+.community-scripts::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.community-scripts h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.community-scripts ul,
+.community-scripts pre {
+  max-height: 54vh;
+  overflow: auto;
+  background: var(--bg-primary);
+  border-radius: 10px;
+  padding: 0 14px;
+}
+
+.community-scripts li,
+.script-load-error,
+.script-loading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+}
+
+.community-scripts li + li {
+  border-top: 1px solid var(--border-color);
+}
+
+.community-scripts strong {
+  font-weight: 600;
+}
+
+.community-scripts li p,
+.community-scripts li span {
+  margin-top: 2px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--text-primary) 35%, var(--text-secondary));
+}
+
+.community-scripts pre {
+  padding: 12px;
+  margin: 12px 0;
+  font: 12px/1.5 "SF Mono", Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.community-scripts footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.community-scripts button {
+  border-radius: 999px;
+}
+
+.script-loading {
+  justify-content: center;
+  min-height: 120px;
+}
+
+.script-loading span {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--accent-color);
+  border-radius: 50%;
+  animation: script-loading 0.8s linear infinite;
+}
+
+@keyframes script-loading {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .script-loading span { animation: none; }
+}

@@ -576,6 +576,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
+        .manage(Mutex::new(commands::LauncherCatalog::default()))
         .invoke_handler(tauri::generate_handler![
             commands::check_permission,
             commands::get_permission_status,
@@ -601,6 +602,10 @@ pub fn run() {
             commands::webview_log,
             commands::validate_nvim_edit_paths,
             commands::open_launcher_script,
+            commands::installed_launchers,
+            commands::community_launchers,
+            commands::preview_launcher,
+            commands::install_launcher,
             commands::remove_domain_filetype,
             commands::get_domain_filetypes,
             commands::set_indicator_ignores_mouse,

@@ -206,3 +206,19 @@
     color: #32d74b;
   }
 }
+
+.form-row.custom-terminal-row .form-group:first-child {
+  flex: 0 0 165px;
+  max-width: none;
+}
+
+.form-row.custom-terminal-row .form-group:nth-child(2) {
+  max-width: none;
+  min-width: 0;
+}
+
+#custom-launcher {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}

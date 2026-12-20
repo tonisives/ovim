@@ -51,6 +51,7 @@ export function NvimEditSettings({ settings, onUpdate, activeTab }: Props) {
       const result = await invoke<PathValidation>("validate_nvim_edit_paths", {
         terminalType: nvimEdit.terminal,
         terminalPath: nvimEdit.terminal_path,
+        customLauncher: nvimEdit.custom_launcher,
         editorType: nvimEdit.editor,
         editorPath: nvimEdit.nvim_path,
       })
@@ -65,6 +66,7 @@ export function NvimEditSettings({ settings, onUpdate, activeTab }: Props) {
     nvimEdit.enabled,
     nvimEdit.terminal,
     nvimEdit.terminal_path,
+    nvimEdit.custom_launcher,
     nvimEdit.editor,
     nvimEdit.nvim_path,
   ])

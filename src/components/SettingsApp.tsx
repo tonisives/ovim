@@ -23,6 +23,7 @@ export interface NvimEditSettings {
   shortcut_modifiers: VimKeyModifiers;
   terminal: string;
   terminal_path: string;
+  custom_launcher: string;
   editor: string;
   nvim_path: string;
   popup_mode: boolean;

@@ -10,6 +10,7 @@ mod custom;
 mod ghostty;
 mod iterm;
 mod kitty;
+pub mod launchers;
 pub mod process_utils;
 mod terminal_app;
 mod wezterm;
@@ -167,17 +168,16 @@ pub fn spawn_terminal(
     spawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context)
 }
 
-/// Get the launcher script path, ensuring it exists
-/// The script is copied from bundled resources on first use
-pub fn ensure_launcher_script() -> Result<std::path::PathBuf, String> {
-    let script_path = Settings::launcher_script_path()
-        .ok_or("Could not determine config directory")?;
+/// Resolve the same launcher for editing, validation and execution.
+pub fn ensure_launcher_script(name: &str) -> Result<std::path::PathBuf, String> {
+    let script_path = if name.is_empty() {
+        Settings::launcher_script_path().ok_or("Could not determine config directory")?
+    } else {
+        launchers::local_path(name)?
+    };
 
-    if !script_path.exists() {
-        return Err(format!(
-            "Launcher script not found at {:?}. It should be installed on app startup.",
-            script_path
-        ));
+    if !script_path.is_file() {
+        return Err(format!("Launcher script not found at {}", script_path.display()));
     }
 
     Ok(script_path)
