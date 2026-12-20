@@ -15,7 +15,7 @@ use crate::config::NvimEditSettings;
 
 /// State of a pre-warmed terminal instance
 struct PrewarmState {
-    /// PID of the nvim process (or alacritty child)
+    /// PID of the Neovim process listening on this socket
     process_id: Option<u32>,
     /// Alacritty child process handle
     _child: Option<Child>,
@@ -27,13 +27,13 @@ struct PrewarmState {
 
 /// Manages pre-warmed terminal instances
 pub struct PrewarmManager {
-    state: Arc<Mutex<Option<PrewarmState>>>,
+    state: Mutex<Option<PrewarmState>>,
 }
 
 impl PrewarmManager {
     pub fn new() -> Self {
         Self {
-            state: Arc::new(Mutex::new(None)),
+            state: Mutex::new(None),
         }
     }
 
@@ -44,10 +44,8 @@ impl PrewarmManager {
             return;
         }
 
-        let socket_path = self.prewarm_socket_path();
-
-        // Clean up any stale socket
-        let _ = std::fs::remove_file(&socket_path);
+        // A claimed socket still belongs to the active edit during respawn.
+        let socket_path = Self::prewarm_socket_path();
 
         match AlacrittySpawner::spawn_prewarm_window(settings, &socket_path) {
             Ok(result) => {
@@ -95,24 +93,20 @@ impl PrewarmManager {
     }
 
     /// Schedule respawning a new pre-warmed terminal in the background.
-    pub fn schedule_respawn(&self, settings: NvimEditSettings) {
-        let manager_state = Arc::clone(&self.state);
+    pub fn schedule_respawn(self: &Arc<Self>, settings: NvimEditSettings) {
+        let manager = Arc::downgrade(self);
         std::thread::spawn(move || {
             // Delay before respawning so the current edit session can settle
             std::thread::sleep(Duration::from_secs(2));
 
-            // Check we don't already have a prewarm
-            {
-                let state = manager_state.lock().unwrap();
-                if state.is_some() {
-                    log::info!("Prewarm already exists, skipping respawn");
-                    return;
-                }
-            }
-
-            let manager = PrewarmManager {
-                state: manager_state,
+            // Reuse the app's manager. Dropping a temporary manager would
+            // immediately clean up the window it just created.
+            let Some(manager) = manager.upgrade() else {
+                return;
             };
+            if manager.state.lock().unwrap().is_some() {
+                return;
+            }
             manager.spawn_prewarm(&settings);
         });
     }
@@ -145,12 +139,12 @@ impl PrewarmManager {
     }
 
     /// Get the socket path used for pre-warming
-    fn prewarm_socket_path(&self) -> PathBuf {
+    fn prewarm_socket_path() -> PathBuf {
         let cache_dir = dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("/tmp"))
             .join("ovim");
         let _ = std::fs::create_dir_all(&cache_dir);
-        cache_dir.join(format!("nvim_prewarm_{}.sock", std::process::id()))
+        cache_dir.join(format!("warm_{}.sock", uuid::Uuid::new_v4().simple()))
     }
 }
 
@@ -243,4 +237,43 @@ pub fn show_and_position(window_title: &str, geometry: &WindowGeometry) {
 /// Check if a process is alive
 fn process_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn respawning_keeps_the_claimed_socket_available() {
+        let manager = Arc::new(PrewarmManager::new());
+        let install = || {
+            let socket_path = PrewarmManager::prewarm_socket_path();
+            let listener = UnixListener::bind(&socket_path).unwrap();
+            *manager.state.lock().unwrap() = Some(PrewarmState {
+                socket_path,
+                window_title: String::new(),
+                process_id: None,
+                _child: None,
+            });
+            listener
+        };
+
+        let _active = install();
+        let (claimed, _, _) = manager.try_claim().unwrap();
+        let _replacement = install();
+        let replacement = manager
+            .state
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .socket_path
+            .clone();
+        assert_ne!(claimed, replacement);
+        manager.cleanup();
+        assert!(claimed.exists());
+        assert!(!replacement.exists());
+        std::fs::remove_file(claimed).unwrap();
+    }
 }
