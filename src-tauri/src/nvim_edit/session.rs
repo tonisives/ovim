@@ -191,13 +191,20 @@ impl EditSessionManager {
         let SpawnInfo {
             terminal_type,
             process_id,
-            child: _,
+            child,
             window_title,
         } = spawn_terminal(settings, temp_file, geometry, Some(socket_path), text_is_empty, saved_filetype)
             .inspect_err(|_| {
                 // No session will be registered to clean up the captured text.
                 let _ = std::fs::remove_file(temp_file);
             })?;
+        // A terminal such as WezTerm may itself be the PID we wait on.
+        // Dropping Child without reaping it leaves an exited PID visible.
+        if let Some(mut child) = child {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
         Ok((terminal_type, process_id, window_title))
     }
 

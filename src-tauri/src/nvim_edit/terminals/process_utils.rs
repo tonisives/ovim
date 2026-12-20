@@ -13,37 +13,37 @@ pub fn find_editor_pid_for_file(file_path: &str, process_name: &str) -> Option<u
 
 /// Find the editor process editing a specific file (no delay, for polling)
 pub fn find_editor_pid_for_file_no_delay(file_path: &str, process_name: &str) -> Option<u32> {
-    // Use lsof to find the process that has our file open
-    let output = Command::new("lsof").args(["-t", file_path]).output().ok()?;
-
-    if output.status.success() {
-        let pids = String::from_utf8_lossy(&output.stdout);
-        // Take the first PID (there should only be one)
-        for line in pids.lines() {
-            if let Ok(pid) = line.trim().parse::<u32>() {
-                return Some(pid);
-            }
-        }
+    if process_name.is_empty() || file_path.is_empty() {
+        return None;
     }
 
-    // Fallback: find most recent process matching the editor name
-    if !process_name.is_empty() {
-        find_process_by_name(process_name)
-    } else {
-        None
+    // Neovim normally closes the file descriptor after loading the file.
+    // Only accept an editor whose arguments include this session's file.
+    let editors = Command::new("pgrep")
+        .args(["-x", process_name])
+        .output()
+        .ok()?;
+    if !editors.status.success() {
+        return None;
     }
+    let pids = String::from_utf8(editors.stdout).ok()?.replace('\n', ",");
+    let output = Command::new("ps")
+        .args(["-ww", "-p", pids.trim_end_matches(','), "-o", "pid=,args="])
+        .output()
+        .ok()?;
+    editor_pid_for_args(&String::from_utf8_lossy(&output.stdout), file_path)
 }
 
-/// Find the most recently started process by name
-fn find_process_by_name(name: &str) -> Option<u32> {
-    let output = Command::new("pgrep").args(["-n", name]).output().ok()?;
-
-    if output.status.success() {
-        let pid_str = String::from_utf8_lossy(&output.stdout);
-        pid_str.trim().parse().ok()
-    } else {
-        None
-    }
+fn editor_pid_for_args(processes: &str, file_path: &str) -> Option<u32> {
+    processes.lines().find_map(|line| {
+        let (pid, args) = line.trim_start().split_once(' ')?;
+        let (before, after) = args.split_once(file_path)?;
+        if before.ends_with(' ') && (after.is_empty() || after.starts_with(' ')) {
+            pid.parse().ok()
+        } else {
+            None
+        }
+    })
 }
 
 /// Common installation paths to check for binaries on macOS
@@ -133,4 +133,16 @@ pub fn resolve_terminal_path(terminal_name: &str) -> String {
 
     // Fall back to general command resolution
     resolve_command_path(terminal_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_uses_another_editor_when_the_popup_exits_quickly() {
+        let processes = " 121 /bin/nvim /tmp/edit 1.txt.bak\n 122 /bin/nvim /tmp/edit 2.txt";
+        assert_eq!(editor_pid_for_args(processes, "/tmp/edit 1.txt"), None);
+        assert_eq!(editor_pid_for_args(processes, "/tmp/edit 2.txt"), Some(122));
+    }
 }
