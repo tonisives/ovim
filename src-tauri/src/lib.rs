@@ -1,6 +1,7 @@
 // Allow unexpected_cfgs from the objc crate's macros which use cfg(feature = "cargo-clippy")
 #![allow(unexpected_cfgs)]
 
+mod browser;
 mod click_mode;
 mod commands;
 mod config;

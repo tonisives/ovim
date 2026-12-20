@@ -7,6 +7,7 @@ mod parsing;
 mod types;
 
 use super::accessibility::ElementFrame;
+use crate::browser::BrowserType;
 pub use types::{BrowserTarget, CursorPosition, TextAndCursor};
 
 use applescript::{
@@ -20,7 +21,7 @@ use parsing::{parse_cursor_position_json, parse_text_and_cursor_json, parse_view
 use types::viewport_to_element_frame;
 
 pub fn is_browser_bundle(bundle_id: &str) -> bool {
-    types::detect_browser_type(bundle_id).is_some()
+    BrowserType::from_bundle_id(bundle_id).is_some()
 }
 
 /// The flag indicates a failed adapter capture, which must use paste on exit.
@@ -34,7 +35,7 @@ pub fn detect_browser_target(bundle_id: &str) -> (Option<BrowserTarget>, bool) {
         }
     }
     (
-        types::detect_browser_type(bundle_id).map(BrowserTarget::AppleScript),
+        BrowserType::from_bundle_id(bundle_id).map(BrowserTarget::AppleScript),
         false,
     )
 }
