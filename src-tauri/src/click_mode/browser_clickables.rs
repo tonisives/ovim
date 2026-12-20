@@ -7,50 +7,7 @@
 use std::process::Command;
 use std::time::Instant;
 
-/// Browser types we support for JavaScript injection
-#[derive(Debug, Clone, Copy)]
-pub enum BrowserType {
-    Safari,
-    Chrome,
-    Brave,
-    Arc,
-}
-
-impl BrowserType {
-    /// Get the application name for AppleScript
-    fn app_name(&self) -> &'static str {
-        match self {
-            BrowserType::Safari => "Safari",
-            BrowserType::Chrome => "Google Chrome",
-            BrowserType::Brave => "Brave Browser",
-            BrowserType::Arc => "Arc",
-        }
-    }
-
-    /// Check if this browser needs JavaScript injection for web content
-    pub fn needs_js_injection(&self) -> bool {
-        // Safari exposes web content through accessibility, others don't
-        !matches!(self, BrowserType::Safari)
-    }
-}
-
-/// Browser bundle ID constants
-pub const SAFARI_BUNDLE: &str = "com.apple.Safari";
-pub const CHROME_BUNDLE: &str = "com.google.Chrome";
-pub const ARC_BUNDLE: &str = "company.thebrowser.Browser";
-pub const BRAVE_BUNDLE: &str = "com.brave.Browser";
-pub const EDGE_BUNDLE: &str = "com.microsoft.edgemac";
-
-/// Detect browser type from bundle ID
-pub fn detect_browser_type(bundle_id: &str) -> Option<BrowserType> {
-    match bundle_id {
-        SAFARI_BUNDLE => Some(BrowserType::Safari),
-        CHROME_BUNDLE | EDGE_BUNDLE => Some(BrowserType::Chrome),
-        BRAVE_BUNDLE => Some(BrowserType::Brave),
-        ARC_BUNDLE => Some(BrowserType::Arc),
-        _ => None,
-    }
-}
+use crate::browser::BrowserType;
 
 /// A clickable element from the web page
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -91,7 +48,11 @@ pub struct BrowserQueryResultFull {
 }
 
 /// Build a combined AppleScript that gets window info AND runs JS in one osascript call
-fn build_combined_chrome_script(app_name: &str, js: &str) -> String {
+fn build_combined_script(browser: BrowserType, js: &str) -> String {
+    if !browser.is_chromium() {
+        return build_combined_safari_script(js);
+    }
+
     format!(
         r#"set winInfo to ""
 tell application "System Events"
@@ -112,7 +73,7 @@ tell application "{app}"
     end if
 end tell
 return winInfo & "|" & jsResult"#,
-        app = app_name,
+        app = browser.app_name(),
         js = js.replace('"', "\\\"").replace('\n', "")
     )
 }
@@ -147,7 +108,7 @@ return winInfo & "|" & jsResult"#,
 
 /// Build a fast AppleScript for Chromium browsers that gets window bounds + JS in one call,
 /// without going through System Events (which adds latency).
-fn build_fast_chrome_script(app_name: &str, js: &str) -> String {
+fn build_fast_chrome_script(browser: BrowserType, js: &str) -> String {
     format!(
         r#"set winInfo to ""
 set jsResult to "null"
@@ -163,7 +124,7 @@ tell application "{app}"
     end if
 end tell
 return winInfo & "|" & jsResult"#,
-        app = app_name,
+        app = browser.app_name(),
         js = js.replace('"', "\\\"").replace('\n', "")
     )
 }
@@ -237,7 +198,7 @@ fn execute_applescript_inline(source: &str) -> Result<String, String> {
 pub fn get_browser_clickables_fast(browser_type: BrowserType) -> Result<Vec<WebClickable>, String> {
     log::info!("Querying web clickables (fast path) from {:?}", browser_type);
 
-    let script = build_fast_chrome_script(browser_type.app_name(), GET_ALL_JS_EXPANDED);
+    let script = build_fast_chrome_script(browser_type, GET_ALL_JS_EXPANDED);
 
     let start = Instant::now();
     let stdout = execute_applescript_inline(&script)?;
@@ -298,12 +259,7 @@ pub fn get_browser_clickables(browser_type: BrowserType) -> Result<Vec<WebClicka
     log::info!("Querying web clickables from {:?}", browser_type);
 
     // Build combined script that gets window info AND clickables in one call
-    let script = match browser_type {
-        BrowserType::Safari => build_combined_safari_script(GET_ALL_JS),
-        BrowserType::Chrome | BrowserType::Brave | BrowserType::Arc => {
-            build_combined_chrome_script(browser_type.app_name(), GET_ALL_JS)
-        }
-    };
+    let script = build_combined_script(browser_type, GET_ALL_JS);
 
     let output = Command::new("osascript")
         .arg("-e")
@@ -369,27 +325,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_detect_browser_type() {
-        assert!(matches!(
-            detect_browser_type("com.apple.Safari"),
-            Some(BrowserType::Safari)
-        ));
-        assert!(matches!(
-            detect_browser_type("com.brave.Browser"),
-            Some(BrowserType::Brave)
-        ));
-        assert!(matches!(
-            detect_browser_type("com.google.Chrome"),
-            Some(BrowserType::Chrome)
-        ));
-        assert!(detect_browser_type("com.example.unknown").is_none());
-    }
-
-    #[test]
-    fn test_needs_js_injection() {
-        assert!(!BrowserType::Safari.needs_js_injection());
-        assert!(BrowserType::Brave.needs_js_injection());
-        assert!(BrowserType::Chrome.needs_js_injection());
-        assert!(BrowserType::Arc.needs_js_injection());
+    fn edge_scripts_target_microsoft_edge() {
+        let browser = BrowserType::from_bundle_id("com.microsoft.edgemac").unwrap();
+        let fast = build_fast_chrome_script(browser, GET_ALL_JS_EXPANDED);
+        let combined = build_combined_script(browser, GET_ALL_JS);
+        for script in [&fast, &combined] {
+            assert!(script.contains(r#"tell application "Microsoft Edge""#));
+        }
+        assert!(combined.contains(r#"front window of process "Microsoft Edge""#));
     }
 }

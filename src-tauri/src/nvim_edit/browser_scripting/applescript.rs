@@ -1,7 +1,7 @@
 //! AppleScript builders for browser interaction
 
 use super::javascript::GET_ELEMENT_RECT_JS;
-use super::types::BrowserType;
+use crate::browser::BrowserType;
 use std::process::Command;
 
 /// Build AppleScript for Safari to get element rect
@@ -79,21 +79,19 @@ end tell"#,
 
 /// Build the appropriate AppleScript for the given browser type
 pub fn build_execute_script(browser_type: BrowserType, js: &str) -> String {
-    match browser_type {
-        BrowserType::Safari => build_safari_execute_script(js),
-        BrowserType::Chrome | BrowserType::Brave | BrowserType::Arc => {
-            build_chrome_execute_script(browser_type.app_name(), js)
-        }
+    if browser_type.is_chromium() {
+        build_chrome_execute_script(browser_type.app_name(), js)
+    } else {
+        build_safari_execute_script(js)
     }
 }
 
 /// Build the appropriate AppleScript for getting element rect
 pub fn build_element_rect_script(browser_type: BrowserType) -> String {
-    match browser_type {
-        BrowserType::Safari => build_safari_script(),
-        BrowserType::Chrome | BrowserType::Brave | BrowserType::Arc => {
-            build_chrome_script(browser_type.app_name())
-        }
+    if browser_type.is_chromium() {
+        build_chrome_script(browser_type.app_name())
+    } else {
+        build_safari_script()
     }
 }
 
@@ -151,4 +149,20 @@ pub fn execute_applescript(script: &str) -> Result<String, String> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edge_scripts_target_microsoft_edge() {
+        let browser = BrowserType::from_bundle_id("com.microsoft.edgemac").unwrap();
+        for script in [
+            build_execute_script(browser, "document.title"),
+            build_element_rect_script(browser),
+        ] {
+            assert!(script.starts_with(r#"tell application "Microsoft Edge""#));
+        }
+    }
 }

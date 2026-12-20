@@ -1,50 +1,12 @@
 //! Type definitions for browser scripting
 
 use super::super::accessibility::ElementFrame;
-
-/// Supported browser types for AppleScript scripting
-#[derive(Debug, Clone, Copy)]
-pub enum BrowserType {
-    Safari,
-    Chrome,
-    Brave,
-    Arc,
-}
+use crate::browser::BrowserType;
 
 #[derive(Debug, Clone)]
 pub enum BrowserTarget {
     AppleScript(BrowserType),
     Adapter(super::adapter::AdapterTarget),
-}
-
-impl BrowserType {
-    /// Get the application name for AppleScript
-    pub fn app_name(&self) -> &'static str {
-        match self {
-            BrowserType::Safari => "Safari",
-            BrowserType::Chrome => "Google Chrome",
-            BrowserType::Brave => "Brave Browser",
-            BrowserType::Arc => "Arc",
-        }
-    }
-}
-
-/// Browser bundle ID constants
-pub const SAFARI_BUNDLE: &str = "com.apple.Safari";
-pub const CHROME_BUNDLE: &str = "com.google.Chrome";
-pub const ARC_BUNDLE: &str = "company.thebrowser.Browser";
-pub const BRAVE_BUNDLE: &str = "com.brave.Browser";
-pub const EDGE_BUNDLE: &str = "com.microsoft.edgemac";
-
-/// Detect if a bundle ID corresponds to a scriptable browser
-pub fn detect_browser_type(bundle_id: &str) -> Option<BrowserType> {
-    match bundle_id {
-        SAFARI_BUNDLE => Some(BrowserType::Safari),
-        CHROME_BUNDLE | EDGE_BUNDLE => Some(BrowserType::Chrome),
-        BRAVE_BUNDLE => Some(BrowserType::Brave),
-        ARC_BUNDLE => Some(BrowserType::Arc),
-        _ => None,
-    }
 }
 
 /// Cursor position (0-based line and column)
@@ -91,32 +53,5 @@ pub fn viewport_to_element_frame(
         y: window_y + chrome_height + frame.y,
         width: frame.width,
         height: frame.height,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_detect_browser_type() {
-        assert!(matches!(
-            detect_browser_type("com.apple.Safari"),
-            Some(BrowserType::Safari)
-        ));
-        assert!(matches!(
-            detect_browser_type("com.google.Chrome"),
-            Some(BrowserType::Chrome)
-        ));
-        assert!(matches!(
-            detect_browser_type("company.thebrowser.Browser"),
-            Some(BrowserType::Arc)
-        ));
-        assert!(matches!(
-            detect_browser_type("com.brave.Browser"),
-            Some(BrowserType::Brave)
-        ));
-        assert!(detect_browser_type("org.mozilla.firefox").is_none());
-        assert!(detect_browser_type("com.apple.TextEdit").is_none());
     }
 }

@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use super::element::{ClickableElement, ClickableElementInternal};
 use super::hints::generate_hints;
+use crate::browser::BrowserType;
 
 /// Cache for clickable elements to speed up repeated activations
 struct ElementCache {
@@ -398,9 +399,7 @@ pub fn get_clickable_elements() -> Result<Vec<ClickableElementInternal>, String>
     log::info!("Querying clickable elements for PID {}", pid);
 
     // Detect browser type early so we can parallelize
-    let browser_type = bundle_id
-        .as_ref()
-        .and_then(|id| super::browser_clickables::detect_browser_type(id));
+    let browser_type = bundle_id.as_deref().and_then(BrowserType::from_bundle_id);
 
     // Check caches
     let cached_ax = get_cached_elements(pid);
@@ -409,7 +408,7 @@ pub fn get_clickable_elements() -> Result<Vec<ClickableElementInternal>, String>
     // Browser-fast path: for Chromium browsers, skip AX subprocess entirely
     // and rely only on JS injection for web content. Much faster (~30-60ms vs ~130-200ms).
     let all_elements: Vec<RawElementData> = if let Some(bt) = browser_type {
-        if bt.needs_js_injection() {
+        if bt.is_chromium() {
             // Chromium browser fast path
             if let (Some((cached_ax_els, _)), Some(cached_js_els)) = (&cached_ax, &cached_js) {
                 // Both caches hit - near instant
