@@ -320,7 +320,12 @@ export function Indicator() {
             </span>
           </div>
         ) : (
-          <Widget key={`widget-${i}`} type={row.widget_type} fontFamily={fontFamily} />
+          <Widget
+            key={`widget-${i}`}
+            type={row.widget_type}
+            fontFamily={fontFamily}
+            shellWidgets={settings?.shell_widgets}
+          />
         ),
       )}
 
