@@ -44,13 +44,6 @@ impl BufferHandler {
         }
     }
 
-    /// Set the initial buffer content
-    pub async fn set_initial_content(&self, lines: Vec<String>) {
-        let mut buffer = self.buffer_lines.lock().await;
-        *buffer = lines;
-        *self.live_sync_active.lock().await = true;
-    }
-
     /// Check if live sync is active
     #[allow(dead_code)]
     pub async fn is_live_sync_active(&self) -> bool {
@@ -232,9 +225,10 @@ impl NvimRpcSession {
 /// Connect to a running neovim instance via Unix socket
 ///
 /// Retries connection with exponential backoff since nvim takes time to start.
-/// Returns None if connection fails after all retries.
+/// The socket can accept connections before the edit file has been loaded.
 pub async fn connect_to_nvim(
     socket_path: &Path,
+    edit_file: &Path,
     on_lines: OnLinesCallback,
 ) -> Result<NvimRpcSession, String> {
     let handler = BufferHandler::new(on_lines);
@@ -282,30 +276,11 @@ pub async fn connect_to_nvim(
 
     log::info!("Connected to nvim at {:?}", socket_path);
 
-    // Get the current buffer
-    let buffer = neovim
-        .get_current_buf()
+    // A launcher can report its PID before Neovim has read the file. Attaching
+    // to the startup buffer can either fail or publish an empty first snapshot.
+    let buffer = tokio::time::timeout(max_delay, attach_edit_buffer(&neovim, edit_file))
         .await
-        .map_err(|e| format!("Failed to get current buffer: {}", e))?;
-
-    // Get initial buffer content
-    let initial_lines = buffer
-        .get_lines(0, -1, false)
-        .await
-        .map_err(|e| format!("Failed to get initial lines: {}", e))?;
-
-    handler.set_initial_content(initial_lines).await;
-
-    // Attach to buffer for change notifications
-    // send_buffer=true to get initial content, opts empty
-    let attached = buffer
-        .attach(true, vec![])
-        .await
-        .map_err(|e| format!("Failed to attach to buffer: {}", e))?;
-
-    if !attached {
-        return Err("Buffer attach returned false".to_string());
-    }
+        .map_err(|_| "Timed out waiting for Neovim to load the edit file".to_string())??;
 
     log::info!("Attached to buffer for live sync");
 
@@ -316,7 +291,87 @@ pub async fn connect_to_nvim(
     })
 }
 
+async fn attach_edit_buffer(
+    neovim: &Neovim<NvimWriter>,
+    edit_file: &Path,
+) -> Result<Buffer<NvimWriter>, String> {
+    loop {
+        let entered = neovim
+            .get_vvar("vim_did_enter")
+            .await
+            .map_err(|e| format!("Failed to check Neovim startup: {e}"))?;
+        if entered.as_i64() == Some(1) {
+            let buffer = neovim
+                .get_current_buf()
+                .await
+                .map_err(|e| format!("Failed to get current buffer: {e}"))?;
+            let name = buffer
+                .get_name()
+                .await
+                .map_err(|e| format!("Failed to get buffer name: {e}"))?;
+            // send_buffer=true delivers the initial contents and subsequent
+            // edits in order, without a gap between reading and subscribing.
+            if Path::new(&name) == edit_file
+                && buffer
+                    .attach(true, vec![])
+                    .await
+                    .map_err(|e| format!("Failed to attach to buffer: {e}"))?
+            {
+                return Ok(buffer);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
 /// Check if the socket file exists
 pub fn socket_exists(socket_path: &Path) -> bool {
     socket_path.exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn slow_startup_publishes_only_the_loaded_edit_file() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("edit test.txt");
+        let socket = dir.join("n.sock");
+        std::fs::write(&file, "test").unwrap();
+
+        // Process RPC requests during startup, before the file is loaded.
+        let child = Command::new("nvim")
+            .args(["--clean", "--headless", "--listen"])
+            .arg(&socket)
+            .args(["--cmd", "lua vim.wait(500)"])
+            .arg(&file)
+            .stdin(Stdio::null())
+            .spawn();
+        if matches!(&child, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            std::fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        let mut child = child.unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let first = rt.block_on(async {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let callback = Arc::new(move |lines| {
+                let _ = tx.send(lines);
+            });
+            let _session = connect_to_nvim(&socket, &file, callback).await?;
+            tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .map_err(|e| e.to_string())
+        });
+        let _ = child.kill();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(first.unwrap(), Some(vec!["test".to_string()]));
+    }
 }

@@ -14,10 +14,11 @@ mod text_capture;
 pub use session::EditSessionManager;
 
 use crate::config::{NvimEditSettings, Settings};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Trigger the "Edit with Neovim" flow
 /// `shared_settings` is optional - if provided, filetype changes will update the in-memory state
@@ -172,6 +173,18 @@ fn wait_for_editor_exit(process_id: Option<u32>) {
     }
 }
 
+// A live sync failure is not an editor exit. Keep the file until the editor
+// closes so the completion handler can paste the saved text.
+fn wait_after_rpc_failure(process_id: Option<u32>, socket_path: &Path) {
+    if process_id.is_some() {
+        wait_for_editor_exit(process_id);
+    } else {
+        while rpc::socket_exists(socket_path) {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 /// Spawn the RPC handler thread for live sync
 /// Returns a handle that can be joined to get the final cursor position
 fn spawn_rpc_handler(
@@ -183,6 +196,8 @@ fn spawn_rpc_handler(
     allow_ax_sync: bool,
 ) -> thread::JoinHandle<Option<RpcResult>> {
     let socket_path = session.socket_path.clone();
+    let edit_file = session.temp_file.clone();
+    let file_mtime = session.file_mtime;
     // Browser AXValue writes can change rendered text without updating editor state.
     // If scripting fails, leave the field intact and paste the saved file on exit.
     let focus_element = if allow_ax_sync {
@@ -208,11 +223,12 @@ fn spawn_rpc_handler(
             Ok(rt) => rt,
             Err(e) => {
                 log::error!("Failed to create tokio runtime: {}", e);
+                wait_after_rpc_failure(process_id, &socket_path);
                 return None;
             }
         };
 
-        rt.block_on(async {
+        let result = rt.block_on(async {
             log::info!("Attempting RPC connection to {:?}", socket_path);
 
             let sync_flag = Arc::clone(&live_sync_worked);
@@ -221,9 +237,9 @@ fn spawn_rpc_handler(
             let cached_id_for_callback = Arc::clone(&cached_element_id);
             let target_for_callback = browser_target.clone();
 
-            let worker = live_sync::LiveSyncWorker::new(move |lines: Vec<String>| {
+            let worker = live_sync::LiveSyncWorker::new(move |lines| {
                 handle_live_sync_update(
-                    &lines,
+                    lines,
                     target_for_callback.as_ref(),
                     element_for_callback.as_ref(),
                     &sync_flag,
@@ -235,7 +251,7 @@ fn spawn_rpc_handler(
                 let _ = sender.send(Some(lines));
             });
 
-            let result = match rpc::connect_to_nvim(&socket_path, on_lines).await {
+            let result = match rpc::connect_to_nvim(&socket_path, &edit_file, on_lines).await {
                 Ok(rpc_session) => {
                     log::info!("RPC connected, live sync enabled");
 
@@ -322,7 +338,17 @@ fn spawn_rpc_handler(
                     None
                 }
             };
-            // Drain the last queued buffer before restoring focus on exit.
+            // Live edits can be discarded with :q! or changed by a write hook.
+            // The last snapshot must match the file that Neovim left on disk.
+            if result.is_some() {
+                match read_edit_file(&edit_file, file_mtime) {
+                    Ok((_, text)) => {
+                        let lines = text.split('\n').map(str::to_owned).collect();
+                        let _ = worker.sender().send(Some(lines));
+                    }
+                    Err(e) => log::warn!("Could not sync the saved edit: {e}"),
+                }
+            }
             worker.finish();
             if let (Some(target), Some(token)) = (
                 browser_target.as_ref(),
@@ -331,7 +357,11 @@ fn spawn_rpc_handler(
                 browser_scripting::finish_browser_edit(target, &token);
             }
             result
-        })
+        });
+        if result.is_none() {
+            wait_after_rpc_failure(process_id, &socket_path);
+        }
+        result
     })
 }
 
@@ -387,7 +417,10 @@ fn handle_live_sync_update(
                 sync_flag.store(true, Ordering::SeqCst);
                 log::info!("Live sync (AX): updated text field ({} chars)", text.len());
             }
-            Err(e) => log::debug!("Accessibility live sync failed: {}", e),
+            Err(e) => {
+                sync_flag.store(false, Ordering::SeqCst);
+                log::debug!("Accessibility live sync failed: {}", e);
+            }
         }
     }
 }
@@ -499,6 +532,20 @@ fn spawn_completion_handler(
     });
 }
 
+/// Keep the original line endings on discard. Neovim adds one newline on write.
+fn read_edit_file(path: &Path, initial_mtime: SystemTime) -> Result<(bool, String), String> {
+    let modified = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map_err(|e| format!("Failed to get current file mtime: {e}"))?
+        != initial_mtime;
+    let mut text =
+        std::fs::read_to_string(path).map_err(|e| format!("Failed to read temp file: {e}"))?;
+    if modified && text.ends_with('\n') {
+        text.pop();
+    }
+    Ok((modified, text))
+}
+
 /// Complete the edit session: clean up temp file and optionally restore text via clipboard
 fn complete_edit_session(
     manager: &EditSessionManager,
@@ -532,34 +579,16 @@ fn complete_edit_session(
         live_sync_worked
     ));
 
-    // Check if file was modified by comparing modification times
-    let current_mtime = std::fs::metadata(&session.temp_file)
-        .and_then(|m| m.modified())
-        .map_err(|e| format!("Failed to get current file mtime: {}", e))?;
-
-    if current_mtime == session.file_mtime {
-        debug_log("File not modified (nvim quit without saving), skipping restoration");
+    if live_sync_worked {
         let _ = std::fs::remove_file(&session.temp_file);
+        debug_log("Live sync worked, skipping clipboard paste");
         return Ok(());
     }
 
-    let edited_text = std::fs::read_to_string(&session.temp_file)
-        .map_err(|e| format!("Failed to read temp file: {}", e))?;
-
-    // Strip trailing newline that nvim adds (fixeol option)
-    let edited_text = edited_text
-        .strip_suffix('\n')
-        .unwrap_or(&edited_text)
-        .to_string();
-
-    debug_log(&format!("Read {} chars from temp file", edited_text.len()));
-
-    // Clean up temp file
+    let (modified, edited_text) = read_edit_file(&session.temp_file, session.file_mtime)?;
     let _ = std::fs::remove_file(&session.temp_file);
-
-    // If live sync worked, text is already in the field - no need for clipboard paste
-    if live_sync_worked {
-        debug_log("Live sync worked, skipping clipboard paste");
+    if !modified {
+        debug_log("File not modified (nvim quit without saving), skipping restoration");
         return Ok(());
     }
 
@@ -575,4 +604,37 @@ fn complete_edit_session(
 
     debug_log("Successfully restored edited text");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rpc_failure_waits_for_the_launcher_editor_to_exit() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let wait = thread::spawn(move || wait_after_rpc_failure(Some(pid), Path::new("")));
+        thread::sleep(Duration::from_millis(150));
+        let returned_early = wait.is_finished();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        wait.join().unwrap();
+        assert!(!returned_early);
+    }
+
+    #[test]
+    fn discard_preserves_a_trailing_newline_and_save_strips_only_one() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::write(&path, "test\n\n").unwrap();
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let original = read_edit_file(&path, mtime).unwrap();
+        let saved = read_edit_file(&path, SystemTime::UNIX_EPOCH).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(original, (false, "test\n\n".to_string()));
+        assert_eq!(saved, (true, "test\n".to_string()));
+    }
 }
