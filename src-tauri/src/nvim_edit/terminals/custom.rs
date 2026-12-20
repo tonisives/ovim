@@ -25,7 +25,8 @@ impl LauncherResult {
             Self::Handled(info) => Ok(info),
             Self::Error(e) => Err(e),
             Self::Fallthrough => Err(
-                "No fallback terminal selected. Edit the launcher script or select a terminal.".into(),
+                "No fallback terminal selected. Edit the launcher script or select a terminal."
+                    .into(),
             ),
         }
     }
@@ -53,13 +54,8 @@ pub fn run_launcher_script(
     let session_id = uuid::Uuid::new_v4().to_string();
 
     let editor_path = settings.editor_path();
-    // Legacy hooks can exit without a callback. A standalone launcher must
-    // never attach to an unrelated editor just because its name matches.
-    let process_name = if settings.terminal.eq_ignore_ascii_case("custom") {
-        ""
-    } else {
-        settings.editor_process_name()
-    };
+    let legacy_process_name =
+        (!settings.terminal.eq_ignore_ascii_case("custom")).then(|| settings.editor_process_name());
     let terminal = &settings.terminal;
 
     let width = geometry.map_or(800, |g| g.width);
@@ -118,7 +114,7 @@ pub fn run_launcher_script(
         callback_rx,
         &mut child,
         file_path,
-        process_name,
+        legacy_process_name,
         timeout,
     );
 
@@ -137,7 +133,7 @@ fn wait_for_callback_or_exit(
     mut callback_rx: tokio::sync::oneshot::Receiver<LauncherCallback>,
     child: &mut Child,
     file_path: &str,
-    process_name: &str,
+    legacy_process_name: Option<&str>,
     timeout: Duration,
 ) -> LauncherResult {
     let poll_interval = Duration::from_millis(50);
@@ -165,35 +161,27 @@ fn wait_for_callback_or_exit(
             };
         }
 
-        // Check if script has exited without sending callback
         if let Ok(Some(status)) = status {
-            let exit_code = status.code().unwrap_or(-1);
-            log::info!(
-                "Launcher script exited with code {} without IPC callback",
-                exit_code
-            );
-
-            if exit_code != 0 {
+            if !status.success() {
                 return LauncherResult::Error(format!(
                     "Launcher script exited with code {}",
-                    exit_code
+                    status.code().unwrap_or(-1)
                 ));
             }
 
-            // Script exited 0 without callback - try to detect editor PID
-            if let Some(pid) = find_editor_pid_for_file_no_delay(file_path, process_name) {
-                log::info!("Found editor PID {} after script exited", pid);
-                return LauncherResult::Handled(SpawnInfo {
-                    terminal_type: TerminalType::Custom,
-                    process_id: Some(pid),
-                    child: None,
-                    window_title: None,
-                });
+            // A terminal client can exit successfully before its new pane
+            // sends launcher-handled. Only legacy hooks infer a fallback.
+            if let Some(name) = legacy_process_name {
+                if let Some(pid) = find_editor_pid_for_file_no_delay(file_path, name) {
+                    return LauncherResult::Handled(SpawnInfo {
+                        terminal_type: TerminalType::Custom,
+                        process_id: Some(pid),
+                        child: None,
+                        window_title: None,
+                    });
+                }
+                return LauncherResult::Fallthrough;
             }
-
-            // No editor found - assume fallthrough for backwards compatibility
-            log::info!("Script exited 0 with no callback and no editor - falling through");
-            return LauncherResult::Fallthrough;
         }
 
         // Check timeout
@@ -217,7 +205,24 @@ mod tests {
         let mut child = Command::new("/usr/bin/false").spawn().unwrap();
         tx.send(callback).unwrap();
         child.wait().unwrap();
-        wait_for_callback_or_exit(rx, &mut child, "", "", Duration::ZERO)
+        wait_for_callback_or_exit(rx, &mut child, "", None, Duration::ZERO)
+    }
+
+    #[test]
+    fn detached_terminal_can_report_the_editor_after_the_client_exits() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        child.wait().unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(75));
+            tx.send(LauncherCallback::Handled {
+                editor_pid: Some(42),
+            })
+            .unwrap();
+        });
+        let result = wait_for_callback_or_exit(rx, &mut child, "", None, Duration::from_secs(2));
+        sender.join().unwrap();
+        assert_eq!(result.into_standalone().unwrap().process_id, Some(42));
     }
 
     #[test]

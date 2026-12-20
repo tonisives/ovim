@@ -295,6 +295,10 @@ async fn attach_edit_buffer(
     neovim: &Neovim<NvimWriter>,
     edit_file: &Path,
 ) -> Result<Buffer<NvimWriter>, String> {
+    // Neovim resolves symlinks, including macOS /var -> /private/var.
+    let resolved = edit_file
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve edit file: {e}"))?;
     loop {
         let entered = neovim
             .get_vvar("vim_did_enter")
@@ -311,7 +315,7 @@ async fn attach_edit_buffer(
                 .map_err(|e| format!("Failed to get buffer name: {e}"))?;
             // send_buffer=true delivers the initial contents and subsequent
             // edits in order, without a gap between reading and subscribing.
-            if Path::new(&name) == edit_file
+            if (Path::new(&name) == edit_file || Path::new(&name) == resolved)
                 && buffer
                     .attach(true, vec![])
                     .await
