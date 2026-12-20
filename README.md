@@ -121,7 +121,7 @@ Opens your actual Neovim installation in a terminal window. Your full config (`~
 4. Edit with your full Neovim setup (plugins, keybindings, macros, etc.)
 5. Type `:wq` to save and paste back, or close the window to cancel
 
-**Supported terminals:** Alacritty, Kitty, WezTerm, iTerm2, Terminal.app
+Ovim supports Alacritty, Kitty, WezTerm, iTerm2, Ghostty and Terminal.app. For [Rex Quick Terminal](docs/launcher-script.md#rex-quick-terminal) or [tmux](docs/launcher-script.md#tmux-popup), use a custom launcher.
 
 With AeroSpace running, Ovim automatically floats its own Alacritty popup before positioning it beside the text field. Regular Alacritty windows keep their layout. This also covers prewarmed editor windows and requires the `aerospace` CLI on PATH or in a standard Homebrew location; no AeroSpace configuration change is needed.
 

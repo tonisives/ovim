@@ -78,7 +78,7 @@ pub struct NvimEditSettings {
     pub shortcut_key: String,
     /// Shortcut modifiers
     pub shortcut_modifiers: VimKeyModifiers,
-    /// Terminal to use: "alacritty", "iterm", "kitty", "wezterm", "ghostty", "default"
+    /// Built-in terminal name or "custom" to let the launcher handle the entire session.
     pub terminal: String,
     /// Path to terminal executable (empty = auto-detect)
     /// Use this if the terminal is not found automatically
@@ -99,7 +99,7 @@ pub struct NvimEditSettings {
     /// Enable live sync (BETA) - sync text field as you type in editor
     #[serde(default)]
     pub live_sync_enabled: bool,
-    /// Use custom launcher script instead of built-in terminal spawning
+    /// Run the launcher script before opening a built-in terminal.
     #[serde(default)]
     pub use_custom_script: bool,
     /// Use clipboard mode (Cmd+A, Cmd+C/V) instead of smart text field detection
@@ -148,6 +148,10 @@ impl Default for NvimEditSettings {
 }
 
 impl NvimEditSettings {
+    pub fn should_prewarm(&self) -> bool {
+        self.prewarm_terminal && self.terminal == "alacritty" && !self.use_custom_script
+    }
+
     /// Get the effective editor executable path
     pub fn editor_path(&self) -> String {
         if self.nvim_path.is_empty() {
@@ -276,5 +280,24 @@ impl NvimEditSettings {
     /// Get all domain filetypes
     pub fn get_all_domain_filetypes(&self) -> &HashMap<String, String> {
         &self.domain_filetypes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prewarmed_alacritty_cannot_bypass_a_launcher() {
+        let mut settings = NvimEditSettings {
+            prewarm_terminal: true,
+            ..Default::default()
+        };
+        assert!(settings.should_prewarm());
+        settings.use_custom_script = true;
+        assert!(!settings.should_prewarm());
+        settings.use_custom_script = false;
+        settings.terminal = "custom".into();
+        assert!(!settings.should_prewarm());
     }
 }

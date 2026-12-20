@@ -443,7 +443,7 @@ pub fn run() {
     // Initialize prewarm manager if enabled and using alacritty
     {
         let s = settings.lock().unwrap();
-        if s.nvim_edit.prewarm_terminal && s.nvim_edit.terminal == "alacritty" {
+        if s.nvim_edit.should_prewarm() {
             log::info!("Pre-warming terminal enabled, spawning hidden Alacritty");
             let prewarm = Arc::new(PrewarmManager::new());
             let settings_clone = s.nvim_edit.clone();

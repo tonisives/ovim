@@ -15,7 +15,7 @@ mod terminal_app;
 mod wezterm;
 
 pub use alacritty::AlacrittySpawner;
-pub use custom::{CustomSpawner, LauncherResult, run_launcher_script};
+use custom::{run_launcher_script, LauncherResult};
 pub use ghostty::GhosttySpawner;
 pub use iterm::ITermSpawner;
 pub use kitty::KittySpawner;
@@ -126,10 +126,8 @@ pub trait TerminalSpawner {
 /// If `socket_path` is provided, the editor will be started with RPC enabled
 /// for live buffer sync.
 ///
-/// If `use_custom_script` is enabled, the launcher script runs first:
-/// - If the script spawns an editor (detected by PID), we use that
-/// - If the script exits with 0 and no editor spawned, fall through to normal terminal
-/// - If the script fails (non-zero exit), return error
+/// A custom launcher can handle the edit or fall through to a built-in terminal.
+/// With "custom" selected, the script is the only launcher.
 ///
 /// The terminal selection is passed via OVIM_TERMINAL env var for the script to use if needed.
 ///
@@ -144,31 +142,29 @@ pub fn spawn_terminal(
     text_is_empty: bool,
     filetype: Option<&str>,
 ) -> Result<SpawnInfo, String> {
-    let terminal_type = TerminalType::from_string(&settings.terminal);
     let file_path = temp_file.to_string_lossy();
+    let editor_context = EditorContext { text_is_empty, filetype };
+    let run_script = || run_launcher_script(settings, &file_path, geometry.as_ref(), socket_path);
 
-    // If custom script is enabled, run it first
+    let spawner: &dyn TerminalSpawner = match TerminalType::from_string(&settings.terminal) {
+        TerminalType::Alacritty => &AlacrittySpawner,
+        TerminalType::Ghostty => &GhosttySpawner,
+        TerminalType::Kitty => &KittySpawner,
+        TerminalType::WezTerm => &WezTermSpawner,
+        TerminalType::ITerm => &ITermSpawner,
+        TerminalType::Default => &TerminalAppSpawner,
+        TerminalType::Custom => return run_script().into_standalone(),
+    };
+
     if settings.use_custom_script {
-        match run_launcher_script(settings, &file_path, geometry.as_ref(), socket_path) {
+        match run_script() {
             LauncherResult::Handled(info) => return Ok(info),
-            LauncherResult::Fallthrough => {
-                log::info!("Launcher script returned fallthrough, continuing with normal terminal spawn");
-                // Continue to normal terminal spawning below
-            }
+            LauncherResult::Fallthrough => {}
             LauncherResult::Error(e) => return Err(e),
         }
     }
 
-    let editor_context = EditorContext { text_is_empty, filetype };
-    match terminal_type {
-        TerminalType::Alacritty => AlacrittySpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-        TerminalType::Ghostty => GhosttySpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-        TerminalType::Kitty => KittySpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-        TerminalType::WezTerm => WezTermSpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-        TerminalType::ITerm => ITermSpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-        TerminalType::Custom => CustomSpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-        TerminalType::Default => TerminalAppSpawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context),
-    }
+    spawner.spawn(settings, &file_path, geometry, socket_path, None, editor_context)
 }
 
 /// Get the launcher script path, ensuring it exists

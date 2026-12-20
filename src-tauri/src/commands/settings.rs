@@ -91,19 +91,21 @@ pub fn pick_app(app: AppHandle) -> Result<Option<String>, String> {
     Ok(Some(bundle_id))
 }
 
-/// Open the launcher script in the user's configured terminal and editor
+/// Edit the script with the configured terminal or the default macOS text editor.
 #[tauri::command]
 pub fn open_launcher_script(state: State<AppState>) -> Result<(), String> {
     // Ensure the script exists
     let script_path = ensure_launcher_script()?;
-    let script_path_str = script_path.to_string_lossy().to_string();
 
     // Get the user's configured settings
     let settings = state.settings.lock().unwrap();
     let mut nvim_edit_clone = settings.nvim_edit.clone();
     drop(settings);
 
-    // Disable custom script for editing the script itself (avoid circular dependency)
+    // Never run the launcher to edit itself.
+    if nvim_edit_clone.terminal.eq_ignore_ascii_case("custom") {
+        return open_in_text_editor(&script_path);
+    }
     nvim_edit_clone.use_custom_script = false;
 
     log::info!(
@@ -128,15 +130,21 @@ pub fn open_launcher_script(state: State<AppState>) -> Result<(), String> {
         }
         Err(e) => {
             log::error!("Failed to spawn terminal for script editing: {}", e);
-            // Fallback to 'open -t' if terminal spawn fails
-            Command::new("open")
-                .arg("-t")
-                .arg(&script_path_str)
-                .spawn()
-                .map_err(|e2| format!("Failed to open launcher script: {} (fallback: {})", e, e2))?;
-            Ok(())
+            open_in_text_editor(&script_path)
         }
     }
+}
+
+fn open_in_text_editor(path: &std::path::Path) -> Result<(), String> {
+    let status = Command::new("open")
+        .arg("-t")
+        .arg(path)
+        .status()
+        .map_err(|e| format!("Failed to open launcher script: {}", e))?;
+    if !status.success() {
+        return Err(format!("Could not open {} in a text editor", path.display()));
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -1,21 +1,11 @@
-//! Custom terminal spawner - uses user-defined launcher script
-//!
-//! When use_custom_script is enabled, this spawner runs the user's launcher script
-//! which handles all spawning logic (e.g., tmux popup, custom terminal, etc.)
-//!
-//! The script signals its intent via IPC:
-//! - `ovim launcher-handled --session <id>` - Script handled spawning
-//! - `ovim launcher-fallthrough --session <id>` - Use normal terminal flow
-//!
-//! If no IPC callback is received within timeout, falls back to PID detection.
+//! Run the Edit Popup launcher and wait for its IPC callback or exit.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::Duration;
 
 use super::process_utils::find_editor_pid_for_file_no_delay;
-use super::{ensure_launcher_script, EditorContext, SpawnInfo, TerminalSpawner, TerminalType, WindowGeometry};
+use super::{ensure_launcher_script, SpawnInfo, TerminalType, WindowGeometry};
 use crate::config::NvimEditSettings;
 use crate::launcher_callback::{self, LauncherCallback};
 
@@ -27,6 +17,18 @@ pub enum LauncherResult {
     Fallthrough,
     /// Script failed with an error
     Error(String),
+}
+
+impl LauncherResult {
+    pub fn into_standalone(self) -> Result<SpawnInfo, String> {
+        match self {
+            Self::Handled(info) => Ok(info),
+            Self::Error(e) => Err(e),
+            Self::Fallthrough => Err(
+                "No fallback terminal selected. Edit the launcher script or select a terminal.".into(),
+            ),
+        }
+    }
 }
 
 /// Run the launcher script and wait for IPC callback
@@ -51,7 +53,13 @@ pub fn run_launcher_script(
     let session_id = uuid::Uuid::new_v4().to_string();
 
     let editor_path = settings.editor_path();
-    let process_name = settings.editor_process_name();
+    // Legacy hooks can exit without a callback. A standalone launcher must
+    // never attach to an unrelated editor just because its name matches.
+    let process_name = if settings.terminal.eq_ignore_ascii_case("custom") {
+        ""
+    } else {
+        settings.editor_process_name()
+    };
     let terminal = &settings.terminal;
 
     let width = geometry.map_or(800, |g| g.width);
@@ -109,56 +117,37 @@ pub fn run_launcher_script(
     let result = wait_for_callback_or_exit(
         callback_rx,
         &mut child,
-        &session_id,
         file_path,
         process_name,
         timeout,
     );
 
-    // Cleanup
     launcher_callback::unregister(&session_id);
-
+    // A blocking launcher can outlive its callback. Reap it without delaying live sync.
+    if matches!(child.try_wait(), Ok(None)) {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     result
 }
 
 /// Wait for either IPC callback or script exit
 fn wait_for_callback_or_exit(
-    callback_rx: tokio::sync::oneshot::Receiver<LauncherCallback>,
+    mut callback_rx: tokio::sync::oneshot::Receiver<LauncherCallback>,
     child: &mut Child,
-    session_id: &str,
     file_path: &str,
     process_name: &str,
     timeout: Duration,
 ) -> LauncherResult {
-    use std::sync::mpsc;
-    use std::thread;
-
-    // We need to poll both the oneshot channel and child process
-    // Since we're in sync context, use a background thread for the channel
-    let (tx, rx) = mpsc::channel();
-    let session_id_clone = session_id.to_string();
-
-    thread::spawn(move || {
-        // Block on the oneshot receiver
-        // This is a bit awkward but works for our use case
-        match callback_rx.blocking_recv() {
-            Ok(callback) => {
-                let _ = tx.send(Some(callback));
-            }
-            Err(_) => {
-                // Channel closed without value
-                let _ = tx.send(None);
-            }
-        }
-    });
-
     let poll_interval = Duration::from_millis(50);
     let start = std::time::Instant::now();
 
     loop {
-        // Check for IPC callback
-        if let Ok(Some(callback)) = rx.try_recv() {
-            log::info!("Received IPC callback for session {}", session_id_clone);
+        // A script can exit immediately after the CLI acknowledges its callback.
+        // Check the channel after sampling exit status so the callback wins.
+        let status = child.try_wait();
+        if let Ok(callback) = callback_rx.try_recv() {
             return match callback {
                 LauncherCallback::Handled { editor_pid } => {
                     log::info!("Script signaled handled, editor_pid: {:?}", editor_pid);
@@ -177,7 +166,7 @@ fn wait_for_callback_or_exit(
         }
 
         // Check if script has exited without sending callback
-        if let Ok(Some(status)) = child.try_wait() {
+        if let Ok(Some(status)) = status {
             let exit_code = status.code().unwrap_or(-1);
             log::info!(
                 "Launcher script exited with code {} without IPC callback",
@@ -215,92 +204,41 @@ fn wait_for_callback_or_exit(
             );
         }
 
-        thread::sleep(poll_interval);
+        std::thread::sleep(poll_interval);
     }
 }
 
-use super::process_utils::find_editor_pid_for_file;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub struct CustomSpawner;
-
-impl TerminalSpawner for CustomSpawner {
-    fn terminal_type(&self) -> TerminalType {
-        TerminalType::Custom
+    fn callback_after_exit(callback: LauncherCallback) -> LauncherResult {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut child = Command::new("/usr/bin/false").spawn().unwrap();
+        tx.send(callback).unwrap();
+        child.wait().unwrap();
+        wait_for_callback_or_exit(rx, &mut child, "", "", Duration::ZERO)
     }
 
-    fn spawn(
-        &self,
-        settings: &NvimEditSettings,
-        file_path: &str,
-        geometry: Option<WindowGeometry>,
-        socket_path: Option<&Path>,
-        _custom_env: Option<&HashMap<String, String>>,
-        _editor_context: EditorContext<'_>,
-    ) -> Result<SpawnInfo, String> {
-        // When terminal=custom, use run_launcher_script which handles IPC callbacks
-        match run_launcher_script(settings, file_path, geometry.as_ref(), socket_path) {
-            LauncherResult::Handled(info) => Ok(info),
-            LauncherResult::Fallthrough => {
-                // Fallthrough doesn't make sense for terminal=custom
-                // Fall back to spawning script directly without IPC
-                spawn_script_directly(settings, file_path, geometry, socket_path)
-            }
-            LauncherResult::Error(e) => Err(e),
-        }
+    #[test]
+    fn handled_callback_keeps_the_reported_pid_after_script_exit() {
+        let result = callback_after_exit(LauncherCallback::Handled {
+            editor_pid: Some(42),
+        });
+        assert!(matches!(
+            result.into_standalone(),
+            Ok(SpawnInfo {
+                terminal_type: TerminalType::Custom,
+                process_id: Some(42),
+                ..
+            })
+        ));
     }
-}
 
-/// Spawn script directly without IPC (fallback for terminal=custom with fallthrough)
-fn spawn_script_directly(
-    settings: &NvimEditSettings,
-    file_path: &str,
-    geometry: Option<WindowGeometry>,
-    socket_path: Option<&Path>,
-) -> Result<SpawnInfo, String> {
-    let script_path = ensure_launcher_script()?;
-
-    let editor_path = settings.editor_path();
-    let process_name = settings.editor_process_name();
-    let terminal = &settings.terminal;
-
-    let width = geometry.as_ref().map_or(800, |g| g.width);
-    let height = geometry.as_ref().map_or(600, |g| g.height);
-    let x = geometry.as_ref().map_or(0, |g| g.x);
-    let y = geometry.as_ref().map_or(0, |g| g.y);
-    let socket = socket_path
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-
-    log::info!("Spawning custom terminal with script (direct): {:?}", script_path);
-
-    let child = Command::new(&script_path)
-        .env("OVIM_SESSION_ID", uuid::Uuid::new_v4().to_string())
-        .env("OVIM_FILE", file_path)
-        .env("OVIM_EDITOR", &editor_path)
-        .env("OVIM_WIDTH", width.to_string())
-        .env("OVIM_HEIGHT", height.to_string())
-        .env("OVIM_X", x.to_string())
-        .env("OVIM_Y", y.to_string())
-        .env("OVIM_SOCKET", &socket)
-        .env("OVIM_TERMINAL", terminal)
-        .spawn()
-        .map_err(|e| format!("Failed to spawn launcher script: {}", e))?;
-
-    let script_pid = child.id();
-    log::info!("Launcher script started with PID: {}", script_pid);
-
-    // Wait a bit for the editor to start, then find its PID
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let editor_pid = find_editor_pid_for_file(file_path, process_name);
-    log::info!("Found editor PID: {:?} for file: {}", editor_pid, file_path);
-
-    // If we couldn't find the editor PID, use the script PID as fallback
-    let process_id = editor_pid.or(Some(script_pid));
-
-    Ok(SpawnInfo {
-        terminal_type: TerminalType::Custom,
-        process_id,
-        child: Some(child),
-        window_title: None,
-    })
+    #[test]
+    fn only_a_hook_can_fall_through_to_a_terminal() {
+        let result = callback_after_exit(LauncherCallback::Fallthrough);
+        assert!(matches!(result, LauncherResult::Fallthrough));
+        assert!(matches!(result.into_standalone(), Err(e) if e.contains("No fallback")));
+    }
 }
