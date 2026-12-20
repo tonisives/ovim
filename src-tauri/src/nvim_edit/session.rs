@@ -112,22 +112,8 @@ impl EditSessionManager {
                                 );
                             }
 
-                            // The socket is now the prewarm socket (nvim is already listening)
-                            // We need to update socket_path to point to the prewarm socket
-                            // so the RPC handler can connect to it
-                            let _ = std::fs::remove_file(&socket_path);
-                            // Copy the prewarm socket path to our session socket path
-                            // Actually, just use the prewarm socket directly
-                            let actual_socket = prewarm_socket;
+                            prewarm.schedule_respawn(settings.clone());
 
-                            // Schedule respawn in background
-                            let prewarm_clone = Arc::clone(prewarm);
-                            let settings_clone = settings.clone();
-                            std::thread::spawn(move || {
-                                prewarm_clone.schedule_respawn(settings_clone);
-                            });
-
-                            // Override socket_path for this session
                             let session = EditSession {
                                 id: session_id,
                                 focus_context,
@@ -137,7 +123,7 @@ impl EditSessionManager {
                                 terminal_type: TerminalType::Alacritty,
                                 process_id: prewarm_pid,
                                 window_title: Some(prewarm_title),
-                                socket_path: actual_socket,
+                                socket_path: prewarm_socket,
                                 domain_key,
                             };
 

@@ -268,7 +268,7 @@ impl AlacrittySpawner {
         let terminal_cmd = settings.get_terminal_path();
         let terminal_path = resolve_terminal_path(&terminal_cmd);
 
-        let title = format!("ovim-prewarm-{}", std::process::id());
+        let title = format!("ovim-prewarm-{}", uuid::Uuid::new_v4().simple());
 
         // Build editor command: nvim --listen <socket> (no file)
         let editor_cmd = vec![
@@ -289,22 +289,18 @@ impl AlacrittySpawner {
             terminal_path,
         };
         let child = Self.spawn_window(&config, None)?;
-        let child_pid = child.as_ref().map(std::process::Child::id);
 
-        // Wait for nvim to start and create the socket
-        let mut waited = 0;
-        while waited < 5000 {
-            if socket_path.exists() {
-                log::info!("Prewarm nvim socket ready after {}ms", waited);
-                break;
+        // The socket path can appear before Neovim starts accepting connections.
+        let start = std::time::Instant::now();
+        let nvim_pid = loop {
+            if let Some(pid) = find_nvim_pid_for_socket(socket_path) {
+                break pid;
+            }
+            if start.elapsed() >= std::time::Duration::from_secs(5) {
+                return Err("Prewarm Neovim did not start listening within 5s".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
-            waited += 50;
-        }
-
-        if !socket_path.exists() {
-            log::warn!("Prewarm nvim socket not found after 5s, continuing anyway");
-        }
+        };
 
         if super::aerospace::float_window(&title) {
             super::applescript_utils::set_window_bounds_by_title(
@@ -312,11 +308,8 @@ impl AlacrittySpawner {
             );
         }
 
-        // Find the nvim PID inside the terminal
-        let nvim_pid = find_nvim_pid_for_socket(socket_path);
-
         Ok(PrewarmSpawnResult {
-            process_id: nvim_pid.or(child_pid),
+            process_id: Some(nvim_pid),
             child,
             window_title: title,
         })
@@ -325,18 +318,25 @@ impl AlacrittySpawner {
 
 /// Find the nvim process listening on a given socket
 fn find_nvim_pid_for_socket(socket_path: &std::path::Path) -> Option<u32> {
-    let socket_str = socket_path.to_string_lossy();
-    let output = Command::new("pgrep")
-        .args(["-f", &format!("nvim.*--listen.*{}", socket_str)])
-        .output()
-        .ok()?;
-    if output.status.success() {
-        let pid_str = String::from_utf8_lossy(&output.stdout);
-        // Take first matching PID
-        pid_str.lines().next()?.trim().parse().ok()
-    } else {
-        None
-    }
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    // The terminal and its editor can both have --listen in their arguments.
+    // Only the socket peer is safe to track and terminate during cleanup.
+    let stream = UnixStream::connect(socket_path).ok()?;
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
+    // SAFETY: the stream owns a live descriptor and len describes the PID buffer.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            std::ptr::addr_of_mut!(pid).cast(),
+            &mut len,
+        )
+    };
+    (result == 0 && pid > 0).then_some(pid as u32)
 }
 
 /// Escape a string for use in shell
@@ -357,6 +357,15 @@ fn shell_escape_cmd(parts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prewarm_tracks_the_socket_owner() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let owner = find_nvim_pid_for_socket(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(owner, Some(std::process::id()));
+    }
 
     #[test]
     fn positioned_popup_reuses_successful_ipc_without_another_process() {
