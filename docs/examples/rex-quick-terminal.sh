@@ -1,6 +1,5 @@
 #!/bin/bash
 # In Ovim’s Edit Popup settings, choose Neovim and Custom terminal.
-# Click Edit Launcher Script and paste this script in place of the starter.
 #
 # In Rex, open Settings > Interface > Quick Terminal. Set Host to This Mac
 # and enable Close when focus is lost. Leave Rex running with Quick Terminal hidden.
