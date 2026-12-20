@@ -1,14 +1,11 @@
 //! Indicator window commands
 
-use tauri::{Emitter, Manager, WebviewWindow};
+use tauri::{Emitter, WebviewWindow};
 
-/// Set whether the indicator window ignores mouse events (click-through)
+/// Set whether the calling indicator window ignores mouse events (click-through).
+/// Each indicator window (one per display) calls this for itself.
 #[tauri::command]
-pub fn set_indicator_ignores_mouse(app: tauri::AppHandle, ignore: bool) -> Result<(), String> {
-    let window = app
-        .get_webview_window("indicator")
-        .ok_or("Indicator window not found")?;
-
+pub fn set_indicator_ignores_mouse(window: WebviewWindow, ignore: bool) -> Result<(), String> {
     set_ignore_mouse_events(&window, ignore)
 }
 
@@ -30,17 +27,16 @@ fn set_ignore_mouse_events(window: &WebviewWindow, ignore: bool) -> Result<(), S
     Ok(())
 }
 
-/// Check if mouse is over the indicator window
+/// Check if the mouse is over the calling indicator window (each display's indicator asks for itself)
 #[tauri::command]
-#[allow(deprecated)]
-pub fn is_mouse_over_indicator(app: tauri::AppHandle) -> bool {
+#[allow(deprecated, unused_variables)]
+pub fn is_mouse_over_indicator(window: WebviewWindow) -> bool {
     #[cfg(target_os = "macos")]
     {
         use cocoa::base::id;
         use cocoa::foundation::NSRect;
-        use tauri::Manager;
 
-        if let Some(window) = app.get_webview_window("indicator") {
+        {
             // Get mouse position using CoreGraphics
             #[link(name = "CoreGraphics", kind = "framework")]
             extern "C" {
@@ -98,9 +94,8 @@ pub fn is_mouse_over_indicator(app: tauri::AppHandle) -> bool {
                 && mouse_pos.y >= wy
                 && mouse_pos.y <= wy + wh;
 
-            return is_over;
+            is_over
         }
-        false
     }
     #[cfg(not(target_os = "macos"))]
     {

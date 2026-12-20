@@ -1,4 +1,4 @@
-import type { WidgetType } from "../types"
+import type { ShellWidgetConfig, WidgetType } from "../types"
 import { TimeWidget } from "./TimeWidget"
 import { DateWidget } from "./DateWidget"
 import { SelectionWidget } from "./SelectionWidget"
@@ -10,12 +10,14 @@ import { ShellWidget } from "./ShellWidget"
 interface WidgetProps {
   type: WidgetType
   fontFamily: string
+  shellWidgets?: ShellWidgetConfig[]
 }
 
-export function Widget({ type, fontFamily }: WidgetProps) {
+export function Widget({ type, fontFamily, shellWidgets }: WidgetProps) {
   if (type.startsWith("Shell:")) {
     const widgetName = type.slice("Shell:".length)
-    return <ShellWidget fontFamily={fontFamily} widgetName={widgetName} />
+    const config = shellWidgets?.find((widget) => widget.name === widgetName)
+    return config ? <ShellWidget key={widgetName} fontFamily={fontFamily} config={config} /> : null
   }
 
   switch (type) {

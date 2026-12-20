@@ -31,6 +31,8 @@ pub fn set_settings(
     let mut settings = state.settings.lock().unwrap();
     *settings = new_settings.clone();
     settings.save()?;
+    // Indicator listeners read settings synchronously when we emit below.
+    drop(settings);
 
     crate::apply_activation_policy(&app, new_settings.show_in_dock)?;
     let _ = app.emit("settings-changed", new_settings);

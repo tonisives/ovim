@@ -108,6 +108,7 @@ export interface Settings {
   indicator_offset_x: number;
   indicator_offset_y: number;
   indicator_visible: boolean;
+  indicator_all_displays: boolean;
   show_mode_in_menu_bar: boolean;
   mode_colors: ModeColors;
   indicator_font: string;

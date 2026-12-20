@@ -75,6 +75,21 @@ export function IndicatorSettings({ settings, onUpdate }: Props) {
           <label className="checkbox-label">
             <input
               type="checkbox"
+              checked={settings.indicator_all_displays ?? false}
+              disabled={!settings.indicator_visible}
+              onChange={(e) => onUpdate({ indicator_all_displays: e.target.checked })}
+            />
+            <span>Show on all displays</span>
+          </label>
+          <p className="setting-description">
+            Show a floating indicator on every connected display, not just the main one.
+          </p>
+        </div>
+
+        <div className="form-group checkbox-group">
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
               checked={settings.show_mode_in_menu_bar}
               onChange={(e) => onUpdate({ show_mode_in_menu_bar: e.target.checked })}
             />
