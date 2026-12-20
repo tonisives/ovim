@@ -302,7 +302,7 @@ export function ConfigTab({
         </div>
       </div>
 
-      <div className={scriptOnly ? "form-row" : "form-row terminal-row"}>
+      <div className={scriptOnly ? undefined : "form-row terminal-row"}>
         <div className="form-group">
           <label htmlFor="terminal">
             Terminal
@@ -331,7 +331,7 @@ export function ConfigTab({
                 {opt.label}
               </option>
             ))}
-            <option value="custom">Custom script</option>
+            <option value="custom">Custom terminal</option>
           </select>
         </div>
 
@@ -379,9 +379,8 @@ export function ConfigTab({
                     onUpdate({ terminal_path: file, terminal: detectedTerminal })
                   } else {
                     const appName = file.split("/").pop()?.replace(".app", "") || file
-                    const supportedList = TERMINAL_OPTIONS.map((t) => t.label).join(", ")
                     alert(
-                      `"${appName}" is not a supported terminal.\n\nSupported terminals: ${supportedList}`,
+                      `To use "${appName}", choose Custom terminal and edit the launcher script.`,
                     )
                   }
                 }

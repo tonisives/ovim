@@ -2,10 +2,10 @@
 
 In **Settings > Edit Popup > Config**, choose how Ovim starts the editor.
 
-- For a script that always opens the editor, set **Terminal** to **Custom script**. Ovim runs it once. If the script requests a fallback, the popup stops.
+- For a script that always opens the editor, set **Terminal** to **Custom terminal**. Ovim runs it once. If the script requests a fallback, the popup stops.
 - For a script with a fallback, select a terminal and check **Use custom launcher script**. The script can ask Ovim to open that terminal.
 
-Click **Edit Launcher Script** to edit `~/Library/Application Support/ovim/terminal-launcher.sh`. In **Custom script** mode this opens your Mac's text editor. The default script requests a fallback, so replace it with a launcher such as the [Rex example](#rex-quick-terminal).
+Click **Edit Launcher Script** to edit `~/Library/Application Support/ovim/terminal-launcher.sh`. With **Custom terminal** selected, Ovim opens the script in your Mac’s text editor. The default script requests a fallback. [Set up your terminal](#custom-terminal) before using the shortcut.
 
 ## Environment Variables
 
@@ -40,19 +40,19 @@ exec "$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
 
 Ovim copies new examples to `~/Library/Application Support/ovim/samples/` on startup and leaves existing files alone. To contribute a launcher, add a script to [scripts/samples](../src-tauri/scripts/samples) and document its setup here.
 
-### Rex Quick Terminal
+### Custom terminal
 
-The [Rex launcher](../src-tauri/scripts/samples/rex-quick-terminal.sh) opens Neovim in a new pane and zooms it to fill Quick Terminal. The original pane keeps running.
+The [sample launcher](../src-tauri/scripts/samples/custom-terminal.sh) works with terminals that accept a command and its arguments. It runs Neovim and reports its process ID to Ovim.
 
-1. Open Rex. In **Settings > Interface > Quick Terminal**, set **Host** to **This Mac** and enable **Close when focus is lost**. Leave Quick Terminal hidden.
-2. In Ovim, select **Neovim** and **Custom script**.
-3. Click **Edit Launcher Script** and put this line directly below `#!/bin/bash`, before the default fallback.
+1. Set **Editor** to **Neovim** and **Terminal** to **Custom terminal**.
+2. Click **Edit Launcher Script**. Add this line below the shebang, before the default fallback.
+3. Replace `alacritty -e` with your terminal’s command and flags. You can also use the line as written to test with Alacritty.
 
 ```bash
-exec "$HOME/Library/Application Support/ovim/samples/rex-quick-terminal.sh"
+exec "$HOME/Library/Application Support/ovim/samples/custom-terminal.sh" alacritty -e
 ```
 
-Trigger Edit Popup from a text field. Use `:wq` to save or `:q!` to discard changes. Ovim returns focus to the original app and Rex hides Quick Terminal.
+Trigger Edit Popup from a text field. Use `:wq` to save or `:q!` to discard changes.
 
 ### Tmux Popup
 
@@ -196,7 +196,7 @@ sequenceDiagram
 
 ### Script not running
 
-- Select **Custom script** or enable **Use custom launcher script** for a built-in terminal.
+- Select **Custom terminal** or enable **Use custom launcher script** for a built-in terminal.
 - Make the script executable with `chmod +x "$HOME/Library/Application Support/ovim/terminal-launcher.sh"`
 
 ### Editor doesn't open
