@@ -1,59 +1,69 @@
 import { useEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { listen } from "@tauri-apps/api/event"
+import { emit, listen } from "@tauri-apps/api/event"
+import { getCurrentWindow } from "@tauri-apps/api/window"
 import type { ShellWidgetConfig } from "../types"
 
 interface Props {
   fontFamily: string
-  widgetName: string
+  config: ShellWidgetConfig
 }
 
-export function ShellWidget({ fontFamily, widgetName }: Props) {
+interface WidgetOutput {
+  name: string
+  output: string
+}
+
+export function ShellWidget({ fontFamily, config }: Props) {
   const [output, setOutput] = useState("-")
-  const [config, setConfig] = useState<ShellWidgetConfig | null>(null)
+  const { name, script, script_path, interval_secs } = config
 
-  // Load config from settings
   useEffect(() => {
-    invoke<{ shell_widgets: ShellWidgetConfig[] }>("get_settings").then((s) => {
-      const found = s.shell_widgets.find((w) => w.name === widgetName)
-      if (found) setConfig(found)
-    })
-
-    const unlisten = listen<{ shell_widgets: ShellWidgetConfig[] }>(
-      "settings-changed",
-      (event) => {
-        const found = event.payload.shell_widgets.find((w) => w.name === widgetName)
-        if (found) setConfig(found)
-      },
-    )
-
-    return () => {
-      unlisten.then((fn) => fn())
-    }
-  }, [widgetName])
-
-  // Poll the shell script
-  useEffect(() => {
-    if (!config) return
-
-    const run = async () => {
-      try {
-        const result = await invoke<string>("run_shell_widget", {
-          script: config.script ?? null,
-          scriptPath: config.script_path ?? null,
-        })
-        setOutput(result || "-")
-      } catch {
-        setOutput("err")
+    let stopped = false
+    if (getCurrentWindow().label !== "indicator") {
+      // Subscribe first so a newly attached display can also receive the last result.
+      const unlisten = listen<WidgetOutput>("shell-widget-output", ({ payload }) => {
+        if (payload.name === name) setOutput(payload.output)
+      })
+      unlisten.then(() => {
+        if (!stopped) return emit("shell-widget-request", name)
+      })
+      return () => {
+        stopped = true
+        unlisten.then((fn) => fn())
       }
     }
 
-    run()
-    const intervalMs = (config.interval_secs || 10) * 1000
-    const id = setInterval(run, intervalMs)
+    // Only the primary indicator runs scripts, regardless of the display count.
+    let latest: string | undefined
+    let timer: ReturnType<typeof setInterval> | undefined
+    const publish = (output: string) => emit("shell-widget-output", { name, output })
+    const unlisten = listen<string>("shell-widget-request", ({ payload }) => {
+      if (payload === name && latest !== undefined) return publish(latest)
+    })
 
-    return () => clearInterval(id)
-  }, [config])
+    const run = async () => {
+      const result = await invoke<string>("run_shell_widget", {
+        script: script ?? null,
+        scriptPath: script_path ?? null,
+      }).catch(() => "err")
+      if (stopped) return
+      latest = result || "-"
+      setOutput(latest)
+      await publish(latest)
+    }
+
+    unlisten.then(() => {
+      if (stopped) return
+      run()
+      timer = setInterval(run, (interval_secs || 10) * 1000)
+    })
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      unlisten.then((fn) => fn())
+    }
+  }, [name, script, script_path, interval_secs])
 
   return (
     <div

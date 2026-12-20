@@ -1,4 +1,100 @@
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+/// Label of the primary indicator window (declared in tauri.conf.json, shown on the main display)
+pub const PRIMARY_INDICATOR_LABEL: &str = "indicator";
+/// Label prefix for the extra per-display indicator windows (`indicator-1`, `indicator-2`, ...)
+const EXTRA_INDICATOR_PREFIX: &str = "indicator-";
+
+/// All indicator windows: the primary one plus any per-display copies.
+pub fn indicator_windows(app: &AppHandle) -> Vec<WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| {
+            label == PRIMARY_INDICATOR_LABEL || label.starts_with(EXTRA_INDICATOR_PREFIX)
+        })
+        .map(|(_, window)| window)
+        .collect()
+}
+
+/// Make sure there is one indicator window per display when "show on all displays" is on,
+/// and only the primary one otherwise. Each window places itself on the display whose index
+/// matches its label (see src/indicator/windowPosition.ts). Must run on the main thread.
+///
+/// When the display layout changes, emits `indicator-displays-changed` so existing windows
+/// re-position themselves.
+pub fn sync_indicator_windows(app: &AppHandle) {
+    use std::sync::Mutex;
+    static LAST_LAYOUT: Mutex<String> = Mutex::new(String::new());
+
+    let all_displays = app
+        .state::<crate::AppState>()
+        .settings
+        .lock()
+        .map(|s| s.enabled && s.indicator_visible && s.indicator_all_displays)
+        .unwrap_or(false);
+
+    let monitors = app.available_monitors().unwrap_or_default();
+    let wanted = if all_displays { monitors.len().max(1) } else { 1 };
+
+    // Create missing per-display windows.
+    for index in 1..wanted {
+        let label = format!("{EXTRA_INDICATOR_PREFIX}{index}");
+        if app.get_webview_window(&label).is_some() {
+            continue;
+        }
+        let built = tauri::WebviewWindowBuilder::new(
+            app,
+            &label,
+            tauri::WebviewUrl::App("indicator.html".into()),
+        )
+        .title("")
+        .inner_size(40.0, 40.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build();
+        match built {
+            Ok(window) => {
+                if let Err(e) = setup_indicator_window(&window) {
+                    log::error!("Failed to set up indicator window {label}: {e}");
+                }
+                let _ = set_indicator_ignores_mouse(&window, true);
+            }
+            Err(e) => log::error!("Failed to create indicator window {label}: {e}"),
+        }
+    }
+
+    // Close per-display windows for displays that are gone (or when the option is off).
+    for (label, window) in app.webview_windows() {
+        let index = label
+            .strip_prefix(EXTRA_INDICATOR_PREFIX)
+            .and_then(|n| n.parse::<usize>().ok());
+        if matches!(index, Some(i) if i >= wanted) {
+            let _ = window.close();
+        }
+    }
+
+    // Tell indicators to re-position when the display layout changes.
+    let layout: String = monitors
+        .iter()
+        .map(|m| {
+            let (p, s) = (m.position(), m.size());
+            format!("{},{},{}x{},{};", p.x, p.y, s.width, s.height, m.scale_factor())
+        })
+        .collect();
+    let mut last = LAST_LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != layout {
+        if !last.is_empty() {
+            log::info!("Display layout changed; re-positioning indicators");
+            let _ = app.emit("indicator-displays-changed", ());
+        }
+        *last = layout;
+    }
+}
 
 /// Set up the indicator window with special properties
 pub fn setup_indicator_window(window: &WebviewWindow) -> Result<(), String> {

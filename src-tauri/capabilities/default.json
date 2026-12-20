@@ -2,7 +2,12 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for all windows",
-  "windows": ["main", "indicator", "settings"],
+  "windows": [
+    "main",
+    "indicator",
+    "settings",
+    "indicator-*"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-set-size",
