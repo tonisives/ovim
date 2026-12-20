@@ -9,9 +9,10 @@ pub struct LiveSyncWorker {
 }
 
 impl LiveSyncWorker {
-    pub fn new(update: impl Fn(Vec<String>) + Send + 'static) -> Self {
-        let (sender, receiver) = mpsc::channel();
+    pub fn new(update: impl Fn(&[String]) + Send + 'static) -> Self {
+        let (sender, receiver) = mpsc::channel::<Option<Vec<String>>>();
         let thread = thread::spawn(move || {
+            let mut last = None;
             while let Ok(Some(mut lines)) = receiver.recv() {
                 // Full snapshots supersede each other. Skip stale snapshots
                 // accumulated while the browser was processing an update.
@@ -25,7 +26,11 @@ impl LiveSyncWorker {
                         }
                     }
                 }
-                update(lines);
+                // The final file usually matches the last live update.
+                if last.as_ref() != Some(&lines) {
+                    update(&lines);
+                    last = Some(lines);
+                }
                 if finished {
                     break;
                 }
@@ -64,7 +69,7 @@ mod tests {
                 started_tx.send(()).expect("signal start");
                 resume.lock().expect("resume lock").recv().expect("resume");
             }
-            captured.lock().expect("capture lock").push(lines);
+            captured.lock().expect("capture lock").push(lines.to_vec());
         });
         let sender = worker.sender();
         sender

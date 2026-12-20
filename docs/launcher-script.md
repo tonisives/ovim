@@ -1,72 +1,66 @@
-# Launcher Script System
+# Edit Popup launcher scripts
 
-The launcher script system allows you to customize how ovim spawns editors for the Edit Popup feature. You can use it to integrate with tmux, custom window managers, or any terminal workflow.
+In **Settings > Edit Popup > Config**, choose how Ovim starts the editor.
 
-## Overview
+- For a script that always opens the editor, set **Terminal** to **Custom terminal**. Ovim runs it once. If the script requests a fallback, the popup stops.
+- For a script with a fallback, select a terminal and check **Use custom launcher script**. The script can ask Ovim to open that terminal.
 
-When you enable "Use custom launcher script" in settings, ovim runs your script before spawning the terminal. The script can either:
-
-1. **Handle spawning itself** - Run the editor in tmux, a custom terminal, etc.
-2. **Fall through** - Let ovim spawn the editor using the configured terminal
-
-```mermaid
-flowchart TD
-    A[Edit Popup Triggered] --> B{Custom Script Enabled?}
-    B -->|No| C[Spawn Configured Terminal]
-    B -->|Yes| D[Run Launcher Script]
-    D --> E{Script Decision}
-    E -->|launcher-handled| F[Script Manages Editor]
-    E -->|launcher-fallthrough| C
-    F --> G[ovim Waits for Editor PID]
-    G --> H[Live Sync Active]
-    C --> H
-    H --> I[Editor Closes]
-    I --> J[Content Inserted]
-```
-
-## Quick Start
-
-1. Enable "Use custom launcher script" in ovim settings
-2. Edit `~/.config/ovim/terminal-launcher.sh`
-3. Use CLI commands to signal your intent:
-   - `ovim launcher-handled --session "$OVIM_SESSION_ID"` - You're handling it
-   - `ovim launcher-fallthrough --session "$OVIM_SESSION_ID"` - Use normal flow
+Click **Edit Launcher Script** to edit `~/Library/Application Support/ovim/terminal-launcher.sh`. With **Custom terminal** selected, Ovim opens the script in your Mac’s text editor. The [starter script](#custom-terminal) uses Alacritty as an example. Ovim leaves existing scripts untouched.
 
 ## Environment Variables
 
-Your script receives these environment variables:
-
 | Variable          | Description                                 |
 | ----------------- | ------------------------------------------- |
+| `OVIM_CLI`        | Path to the Ovim CLI                        |
 | `OVIM_FILE`       | Path to the temp file to edit               |
 | `OVIM_EDITOR`     | Configured editor executable (e.g., `nvim`) |
 | `OVIM_SOCKET`     | RPC socket path for live sync               |
 | `OVIM_SESSION_ID` | Unique session ID for IPC callbacks         |
-| `OVIM_TERMINAL`   | Selected terminal type                      |
+| `OVIM_TERMINAL`   | Selected terminal or `custom`               |
 | `OVIM_WIDTH`      | Popup width in pixels                       |
 | `OVIM_HEIGHT`     | Popup height in pixels                      |
 | `OVIM_X`          | Popup X position                            |
 | `OVIM_Y`          | Popup Y position                            |
 
-## CLI Commands
+## Callbacks
 
-Signal your script's intent using the ovim CLI:
+Send one callback within 10 seconds. If your script starts the editor, pass its PID so Ovim can track it even when live sync is off.
 
 ```bash
-# Signal that your script is handling the editor spawn
-ovim launcher-handled --session "$OVIM_SESSION_ID" [--pid <editor_pid>]
-
-# Signal to fall through to normal terminal flow
-ovim launcher-fallthrough --session "$OVIM_SESSION_ID"
+"$OVIM_CLI" launcher-handled --session "$OVIM_SESSION_ID" --pid "$editor_pid"
 ```
 
-The `--pid` option is optional but recommended - it helps ovim track the editor process for proper cleanup.
+To use the selected fallback terminal, call this instead.
+
+```bash
+exec "$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
+```
 
 ## Examples
 
+Ovim copies [bundled examples](../src-tauri/scripts/samples) to `~/Library/Application Support/ovim/samples/` on startup and leaves existing files alone. To share a launcher, put the script and setup notes in `docs/examples/` and link it here.
+
+### Custom terminal
+
+Choose **Custom terminal** and click **Edit Launcher Script**. On a new install, replace `alacritty -e` with your terminal command and flags. If you have Alacritty, you can test the script as written.
+
+If you already have a launcher, add this block below the shebang, before any fallback.
+
+```bash
+if [ "$OVIM_TERMINAL" = custom ]; then
+    exec "$HOME/Library/Application Support/ovim/samples/custom-terminal.sh" alacritty -e
+fi
+```
+
+The [sample](../src-tauri/scripts/samples/custom-terminal.sh) works with terminals that accept a command and arguments. It reports the editor’s process ID to Ovim and starts Neovim with a live sync socket.
+
+Trigger Edit Popup from a text field. Use `:wq` to save or `:q!` to discard changes.
+
+For [Rex Quick Terminal](examples/rex-quick-terminal.sh), copy the script from GitHub and follow the instructions at the top of the file.
+
 ### Tmux Popup
 
-Open the editor in a tmux popup window:
+Run Neovim in a tmux popup.
 
 ```bash
 #!/bin/bash
@@ -77,20 +71,20 @@ if command -v tmux &>/dev/null && tmux list-sessions &>/dev/null 2>&1; then
     osascript -e 'tell application "Alacritty" to activate'
 
     # Signal we're handling it
-    ovim launcher-handled --session "$OVIM_SESSION_ID"
+    "$OVIM_CLI" launcher-handled --session "$OVIM_SESSION_ID"
 
     # Open editor in tmux popup (blocks until closed)
-    tmux popup -E -w 80% -h 80% "$OVIM_EDITOR --listen $OVIM_SOCKET $OVIM_FILE"
+    exec tmux popup -E -w 80% -h 80% "$OVIM_EDITOR --listen $OVIM_SOCKET $OVIM_FILE"
 
 fi
 
 # No tmux - fall through to normal terminal
-ovim launcher-fallthrough --session "$OVIM_SESSION_ID"
+"$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
 ```
 
 ### Tmux Split Pane
 
-Open in a new tmux pane instead of popup:
+Open Neovim in a new pane.
 
 ```bash
 #!/bin/bash
@@ -105,21 +99,21 @@ if command -v tmux &>/dev/null && tmux list-sessions &>/dev/null 2>&1; then
     # Get the PID of the process in that pane
     EDITOR_PID=$(tmux display-message -p -t "$PANE_ID" '#{pane_pid}')
 
-    ovim launcher-handled --session "$OVIM_SESSION_ID" --pid "$EDITOR_PID"
+    "$OVIM_CLI" launcher-handled --session "$OVIM_SESSION_ID" --pid "$EDITOR_PID"
 
     # Wait for pane to close
     while tmux list-panes -F '#{pane_id}' | grep -q "$PANE_ID"; do
         sleep 0.5
     done
-
+    exit 0
 fi
 
-ovim launcher-fallthrough --session "$OVIM_SESSION_ID"
+"$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
 ```
 
 ### Send to Existing Neovim (via nvr)
 
-Use neovim-remote to open in an existing neovim instance:
+Use neovim-remote to open the file in an existing Neovim instance.
 
 ```bash
 #!/bin/bash
@@ -137,21 +131,21 @@ if [ -S "$NVIM_SOCKET" ]; then
     # Get nvim's PID
     NVIM_PID=$(lsof -t "$NVIM_SOCKET" 2>/dev/null | head -1)
 
-    ovim launcher-handled --session "$OVIM_SESSION_ID" --pid "$NVIM_PID"
+    "$OVIM_CLI" launcher-handled --session "$OVIM_SESSION_ID" --pid "$NVIM_PID"
 
     # Wait for file to be closed in nvim
     while lsof "$OVIM_FILE" &>/dev/null; do
         sleep 0.5
     done
-
+    exit 0
 fi
 
-ovim launcher-fallthrough --session "$OVIM_SESSION_ID"
+"$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
 ```
 
 ### Conditional Terminal Selection
 
-Choose different terminals based on context:
+Use tmux when Alacritty is running and fall back to the selected terminal otherwise.
 
 ```bash
 #!/bin/bash
@@ -161,13 +155,13 @@ if pgrep -x "Alacritty" >/dev/null; then
     # Alacritty is running - use tmux popup
     if tmux list-sessions &>/dev/null 2>&1; then
         osascript -e 'tell application "Alacritty" to activate'
-        ovim launcher-handled --session "$OVIM_SESSION_ID"
-        tmux popup -E -w 80% -h 80% "$OVIM_EDITOR --listen $OVIM_SOCKET $OVIM_FILE"
+        "$OVIM_CLI" launcher-handled --session "$OVIM_SESSION_ID"
+        exec tmux popup -E -w 80% -h 80% "$OVIM_EDITOR --listen $OVIM_SOCKET $OVIM_FILE"
     fi
 fi
 
 # Fall through to whatever terminal is configured
-ovim launcher-fallthrough --session "$OVIM_SESSION_ID"
+"$OVIM_CLI" launcher-fallthrough --session "$OVIM_SESSION_ID"
 ```
 
 ## Architecture
@@ -191,32 +185,27 @@ sequenceDiagram
         Editor-->>App: Buffer changes
         Editor->>Editor: User edits & saves
         Editor->>Script: Exit
-    else Script falls through
+    else Script falls through to a configured terminal
         Script->>CLI: ovim launcher-fallthrough --session ID
         CLI->>IPC: LauncherFallthrough { session_id }
         IPC->>App: Callback received
         App->>App: Spawn configured terminal
         App->>Editor: Editor in terminal
+    else Script falls through without a terminal
+        App->>App: Stop the edit
     end
 ```
-
-## Tips
-
-- **Signal Early**: Call `ovim launcher-handled` before spawning long-running processes
-- **Include PID**: Pass `--pid` when possible for better process tracking
-- **Block Until Done**: Your script should wait for the editor to close before exiting
-- **Error Handling**: If something fails, you can still call `launcher-fallthrough` as a fallback
 
 ## Troubleshooting
 
 ### Script not running
 
-- Check that "Use custom launcher script" is enabled in settings
-- Verify script is executable: `chmod +x ~/.config/ovim/terminal-launcher.sh`
+- Select **Custom terminal** or enable **Use custom launcher script** for a built-in terminal.
+- Make the script executable with `chmod +x "$HOME/Library/Application Support/ovim/terminal-launcher.sh"`
 
 ### Editor doesn't open
 
-- Check the script logs: `tail -f ~/Library/Logs/ovim/ovim.log`
+- Check the Ovim log with `tail -f /tmp/ovim-rust.log`
 
 ### Live sync not working
 
@@ -225,7 +214,7 @@ sequenceDiagram
 
 ### Fallthrough not working
 
-- Ensure you're calling `ovim launcher-fallthrough` with the correct session ID
+- Choose a built-in terminal and check **Use custom launcher script**. Pass `"$OVIM_SESSION_ID"` to `launcher-fallthrough`.
 
 ## File Locations
 

@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
+import { openUrl } from "@tauri-apps/plugin-opener"
 import { invoke } from "@tauri-apps/api/core"
 import type { NvimEditSettings, DoubleTapModifier } from "../SettingsApp"
 import {
@@ -90,6 +91,7 @@ export function ConfigTab({
   onShowErrorDialog,
 }: Props) {
   const [showFiletypesModal, setShowFiletypesModal] = useState(false)
+  const scriptOnly = nvimEdit.terminal === "custom"
 
   const handleRemoveFiletype = async (domain: string) => {
     try {
@@ -300,7 +302,7 @@ export function ConfigTab({
         </div>
       </div>
 
-      <div className="form-row terminal-row">
+      <div className={scriptOnly ? undefined : "form-row terminal-row"}>
         <div className="form-group">
           <label htmlFor="terminal">
             Terminal
@@ -329,10 +331,11 @@ export function ConfigTab({
                 {opt.label}
               </option>
             ))}
+            <option value="custom">Custom terminal</option>
           </select>
         </div>
 
-        <div className="form-group terminal-path-group">
+        <div className="form-group terminal-path-group" hidden={scriptOnly}>
           <label htmlFor="terminal-path">Path</label>
           <div className="path-input-row">
             <input
@@ -376,9 +379,8 @@ export function ConfigTab({
                     onUpdate({ terminal_path: file, terminal: detectedTerminal })
                   } else {
                     const appName = file.split("/").pop()?.replace(".app", "") || file
-                    const supportedList = TERMINAL_OPTIONS.map((t) => t.label).join(", ")
                     alert(
-                      `"${appName}" is not a supported terminal.\n\nSupported terminals: ${supportedList}`,
+                      `To use "${appName}", choose Custom terminal and edit the launcher script.`,
                     )
                   }
                 }
@@ -400,13 +402,13 @@ export function ConfigTab({
         </div>
       </div>
 
-      {nvimEdit.terminal !== "alacritty" && (
+      {!scriptOnly && nvimEdit.terminal !== "alacritty" && (
         <div className="alert alert-warning">
           Limited support. Please use Alacritty for best performance and tested compatibility.
         </div>
       )}
 
-      <div className="form-group">
+      <div className="form-group" hidden={scriptOnly}>
         <label className="checkbox-label">
           <input
             type="checkbox"
@@ -417,11 +419,11 @@ export function ConfigTab({
           Use custom launcher script
         </label>
         <span className="hint">
-          Use a script to spawn the editor. Customize PATH, use tmux popups, etc.
+          Run the script first. It can open the editor or fall back to the selected terminal.
         </span>
       </div>
 
-      {nvimEdit.use_custom_script && (
+      {(scriptOnly || nvimEdit.use_custom_script) && (
         <div className="form-group">
           <div className="path-input-row">
             <button
@@ -439,8 +441,20 @@ export function ConfigTab({
             >
               Edit Launcher Script
             </button>
+            <button
+              type="button"
+              className="browse-btn"
+              onClick={() =>
+                openUrl("https://github.com/tonisives/ovim/blob/main/docs/launcher-script.md#examples")
+              }
+            >
+              Examples
+            </button>
           </div>
-          <span className="hint">~/Library/Application Support/ovim/terminal-launcher.sh</span>
+          <span className="hint">
+            {scriptOnly && "Set your terminal command in "}
+            ~/Library/Application Support/ovim/terminal-launcher.sh
+          </span>
         </div>
       )}
 

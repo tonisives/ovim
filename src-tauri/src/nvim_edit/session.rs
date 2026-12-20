@@ -87,7 +87,7 @@ impl EditSessionManager {
 
         // Try the pre-warmed terminal path first
         let (terminal_type, process_id, window_title) =
-            if let Some(ref prewarm) = self.prewarm {
+            if let Some(prewarm) = self.prewarm.as_ref().filter(|_| settings.should_prewarm()) {
                 if let Some((prewarm_socket, prewarm_pid, prewarm_title)) = prewarm.try_claim() {
                     log::info!("Using pre-warmed terminal: {}", prewarm_title);
 
@@ -191,9 +191,20 @@ impl EditSessionManager {
         let SpawnInfo {
             terminal_type,
             process_id,
-            child: _,
+            child,
             window_title,
-        } = spawn_terminal(settings, temp_file, geometry, Some(socket_path), text_is_empty, saved_filetype)?;
+        } = spawn_terminal(settings, temp_file, geometry, Some(socket_path), text_is_empty, saved_filetype)
+            .inspect_err(|_| {
+                // No session will be registered to clean up the captured text.
+                let _ = std::fs::remove_file(temp_file);
+            })?;
+        // A terminal such as WezTerm may itself be the PID we wait on.
+        // Dropping Child without reaping it leaves an exited PID visible.
+        if let Some(mut child) = child {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
         Ok((terminal_type, process_id, window_title))
     }
 

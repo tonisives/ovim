@@ -47,16 +47,17 @@ pub fn is_executable(path: &str) -> bool {
 
 /// Check if a terminal can be run (handles AppleScript-based terminals)
 pub fn validate_terminal(terminal_type: &str, terminal_path: &str) -> (bool, String, Option<String>) {
-    // Custom terminal uses a launcher script - always valid if script exists
     if terminal_type == "custom" {
-        match ensure_launcher_script() {
-            Ok(script_path) => {
-                return (true, script_path.to_string_lossy().to_string(), None);
-            }
-            Err(e) => {
-                return (false, String::new(), Some(format!("Failed to create launcher script: {}", e)));
-            }
+        let path = match ensure_launcher_script() {
+            Ok(path) => path,
+            Err(e) => return (false, String::new(), Some(e)),
+        };
+        let resolved = path.to_string_lossy().into_owned();
+        if path.is_file() && is_executable(&resolved) {
+            return (true, resolved, None);
         }
+        let error = format!("Make the launcher executable with chmod +x '{resolved}'");
+        return (false, String::new(), Some(error));
     }
 
     // iTerm and Terminal.app use AppleScript, so they're always "available" via osascript

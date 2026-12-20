@@ -96,7 +96,13 @@ export function NvimEditSettings({ settings, onUpdate, activeTab }: Props) {
       {showErrorDialog && (
         <div className="error-dialog-overlay" onClick={() => setShowErrorDialog(null)}>
           <div className="error-dialog" onClick={(e) => e.stopPropagation()}>
-            <h3>{showErrorDialog === "terminal" ? "Terminal Not Found" : "Editor Not Found"}</h3>
+            <h3>
+              {showErrorDialog === "editor"
+                ? "Editor Not Found"
+                : nvimEdit.terminal === "custom"
+                  ? "Launcher Script Error"
+                  : "Terminal Not Found"}
+            </h3>
             <p>
               {showErrorDialog === "terminal"
                 ? validation?.terminal_error

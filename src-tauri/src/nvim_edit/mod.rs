@@ -14,10 +14,11 @@ mod text_capture;
 pub use session::EditSessionManager;
 
 use crate::config::{NvimEditSettings, Settings};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Trigger the "Edit with Neovim" flow
 /// `shared_settings` is optional - if provided, filetype changes will update the in-memory state
@@ -112,18 +113,18 @@ pub fn trigger_nvim_edit(
     let live_sync_worked = Arc::new(AtomicBool::new(false));
     let clipboard_mode = settings.clipboard_mode;
 
-    let rpc_handle = if clipboard_mode {
-        // In clipboard mode, don't do live sync - but still wait for editor to exit
-        log::info!("Clipboard mode enabled, skipping live sync");
-        let process_id = session.process_id;
+    let rpc_handle = if clipboard_mode || !settings.live_sync_enabled {
+        let pid = session.process_id;
+        let socket = session.socket_path.clone();
+        let file = session.temp_file.clone();
+        let editor = settings.editor_process_name().to_owned();
         thread::spawn(move || {
-            wait_for_editor_exit(process_id);
+            wait_without_rpc(pid, &socket, &file, &editor);
             None
         })
     } else {
         spawn_rpc_handler(
             &session,
-            &settings,
             Arc::clone(&live_sync_worked),
             browser_target.clone(),
             initial_cursor,
@@ -151,23 +152,32 @@ struct RpcResult {
     filetype: Option<String>,
 }
 
-/// Check if the editor process is still running
-fn editor_process_exists(pid: Option<u32>) -> bool {
-    if let Some(pid) = pid {
-        // Check if process exists by sending signal 0
-        unsafe { libc::kill(pid as i32, 0) == 0 }
-    } else {
-        true // Can't check without PID, assume exists
-    }
+fn editor_process_exists(pid: u32) -> bool {
+    (1..=i32::MAX as u32).contains(&pid) && unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
-/// Wait for editor process to exit (used when live sync is disabled)
-fn wait_for_editor_exit(process_id: Option<u32>) {
-    loop {
-        if !editor_process_exists(process_id) {
-            log::info!("Editor process exited");
+// Launchers may omit the PID, or the terminal may still be starting. Give
+// the editor a chance to appear without waiting forever after a quick :wq.
+fn wait_without_rpc(pid: Option<u32>, socket: &Path, file: &Path, editor: &str) {
+    let mut pid = pid;
+    let start = std::time::Instant::now();
+    while pid.is_none() && start.elapsed() < Duration::from_secs(5) {
+        pid = terminals::process_utils::find_editor_pid_for_file_no_delay(
+            &file.to_string_lossy(),
+            editor,
+        );
+        if pid.is_some() || socket.exists() {
             break;
         }
+        thread::sleep(Duration::from_millis(100));
+    }
+    wait_after_rpc_failure(pid, socket);
+}
+
+// A failed connection doesn't mean the editor exited. Prefer its PID
+// whenever available, even if the listening socket has disappeared.
+fn wait_after_rpc_failure(process_id: Option<u32>, socket_path: &Path) {
+    while process_id.map_or_else(|| socket_path.exists(), editor_process_exists) {
         thread::sleep(Duration::from_millis(100));
     }
 }
@@ -176,13 +186,14 @@ fn wait_for_editor_exit(process_id: Option<u32>) {
 /// Returns a handle that can be joined to get the final cursor position
 fn spawn_rpc_handler(
     session: &session::EditSession,
-    settings: &NvimEditSettings,
     live_sync_worked: Arc<AtomicBool>,
     browser_target: Option<browser_scripting::BrowserTarget>,
     initial_cursor: Option<browser_scripting::CursorPosition>,
     allow_ax_sync: bool,
 ) -> thread::JoinHandle<Option<RpcResult>> {
     let socket_path = session.socket_path.clone();
+    let edit_file = session.temp_file.clone();
+    let file_mtime = session.file_mtime;
     // Browser AXValue writes can change rendered text without updating editor state.
     // If scripting fails, leave the field intact and paste the saved file on exit.
     let focus_element = if allow_ax_sync {
@@ -190,17 +201,9 @@ fn spawn_rpc_handler(
     } else {
         None
     };
-    let live_sync_enabled = settings.live_sync_enabled;
-    let process_id = session.process_id;
+    let mut process_id = session.process_id;
 
     thread::spawn(move || {
-        if !live_sync_enabled {
-            log::info!("Live sync disabled, skipping RPC connection");
-            // Still need to wait for editor to exit
-            wait_for_editor_exit(process_id);
-            return None;
-        }
-
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -208,11 +211,12 @@ fn spawn_rpc_handler(
             Ok(rt) => rt,
             Err(e) => {
                 log::error!("Failed to create tokio runtime: {}", e);
+                wait_after_rpc_failure(process_id, &socket_path);
                 return None;
             }
         };
 
-        rt.block_on(async {
+        let result = rt.block_on(async {
             log::info!("Attempting RPC connection to {:?}", socket_path);
 
             let sync_flag = Arc::clone(&live_sync_worked);
@@ -221,9 +225,9 @@ fn spawn_rpc_handler(
             let cached_id_for_callback = Arc::clone(&cached_element_id);
             let target_for_callback = browser_target.clone();
 
-            let worker = live_sync::LiveSyncWorker::new(move |lines: Vec<String>| {
+            let worker = live_sync::LiveSyncWorker::new(move |lines| {
                 handle_live_sync_update(
-                    &lines,
+                    lines,
                     target_for_callback.as_ref(),
                     element_for_callback.as_ref(),
                     &sync_flag,
@@ -235,94 +239,37 @@ fn spawn_rpc_handler(
                 let _ = sender.send(Some(lines));
             });
 
-            let result = match rpc::connect_to_nvim(&socket_path, on_lines).await {
-                Ok(rpc_session) => {
-                    log::info!("RPC connected, live sync enabled");
-
-                    // Set nvim cursor to match browser's initial cursor position
-                    if let Some(cursor) = initial_cursor {
-                        if let Err(e) = rpc_session.set_cursor(cursor.line, cursor.column).await {
-                            log::debug!("Failed to set initial nvim cursor: {}", e);
-                        } else {
-                            log::info!(
-                                "Set nvim cursor to line={}, col={}",
-                                cursor.line,
-                                cursor.column
-                            );
-                        }
-                    }
-
-                    // Poll cursor position and filetype periodically until window closes or socket removed
-                    // Check window first (faster for Cmd+W), then socket (faster for :q)
-                    let mut last_cursor: Option<browser_scripting::CursorPosition> = None;
-                    let mut last_filetype: Option<String> = None;
-                    loop {
-                        // Try to get current cursor position first
-                        match rpc_session.get_cursor().await {
-                            Ok((line, col)) => {
-                                last_cursor =
-                                    Some(browser_scripting::CursorPosition { line, column: col });
-                            }
-                            Err(_) => {
-                                // RPC failed, nvim is probably closing
-                                log::info!("RPC get_cursor failed, nvim closing");
-                                break;
-                            }
-                        }
-
-                        // Also get filetype during polling (so we capture it before nvim closes)
-                        if let Ok(ft) = rpc_session.get_filetype().await {
-                            if !ft.is_empty() && ft != "text" {
-                                last_filetype = Some(ft);
-                            }
-                        }
-
-                        // Check if editor process is gone (fast for Cmd+W close)
-                        if !editor_process_exists(process_id) {
-                            log::info!("Editor process exited");
-                            break;
-                        }
-
-                        // Check socket (fast for :q/:wq)
-                        if !rpc::socket_exists(&socket_path) {
-                            log::info!("Socket removed, nvim has exited");
-                            break;
-                        }
-
-                        // Poll every 100ms (window check is ~50ms via AppleScript)
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-
-                    if let Some(ref cursor) = last_cursor {
-                        log::info!(
-                            "Final nvim cursor: line={}, col={}",
-                            cursor.line,
-                            cursor.column
-                        );
-                    }
-
-                    // Use the filetype we captured during polling
-                    let filetype = last_filetype;
-                    if let Some(ref ft) = filetype {
-                        log::info!("Final filetype: {}", ft);
-                    }
-
-                    let _ = rpc_session.detach().await;
-
-                    Some(RpcResult {
-                        final_cursor: last_cursor,
-                        filetype,
-                    })
+            let connected = async {
+                let session = rpc::connect_to_nvim(&socket_path, on_lines).await?;
+                process_id = Some(session.process_id);
+                session.attach(&edit_file).await?;
+                Ok::<_, String>(session)
+            }
+            .await;
+            let result = match connected {
+                Ok(session) => {
+                    log::info!(
+                        "Attached to buffer for live sync, pid={}",
+                        session.process_id
+                    );
+                    Some(track_editor(&session, initial_cursor).await)
                 }
                 Err(e) => {
-                    log::warn!(
-                        "RPC connection failed, falling back to clipboard-only mode: {}",
-                        e
-                    );
+                    log::warn!("RPC connection failed, falling back to clipboard-only mode: {e}");
                     None
                 }
             };
-            // Drain the last queued buffer before restoring focus on exit.
+            // Live edits can be discarded with :q! or changed by a write hook.
+            // The last snapshot must match the file that Neovim left on disk.
+            if result.is_some() {
+                match read_edit_file(&edit_file, file_mtime) {
+                    Ok((_, text)) => {
+                        let lines = text.split('\n').map(str::to_owned).collect();
+                        let _ = worker.sender().send(Some(lines));
+                    }
+                    Err(e) => log::warn!("Could not sync the saved edit: {e}"),
+                }
+            }
             worker.finish();
             if let (Some(target), Some(token)) = (
                 browser_target.as_ref(),
@@ -331,8 +278,53 @@ fn spawn_rpc_handler(
                 browser_scripting::finish_browser_edit(target, &token);
             }
             result
-        })
+        });
+        if result.is_none() {
+            wait_after_rpc_failure(process_id, &socket_path);
+        }
+        result
     })
+}
+
+/// Cursor and filetype are best-effort. Only the editor process determines
+/// when it is safe to read the last save and remove the edit file.
+async fn track_editor(
+    session: &rpc::NvimRpcSession,
+    initial_cursor: Option<browser_scripting::CursorPosition>,
+) -> RpcResult {
+    let mut result = RpcResult {
+        final_cursor: None,
+        filetype: None,
+    };
+    let observe = async {
+        if let Some(cursor) = initial_cursor {
+            if let Err(e) = session.set_cursor(cursor.line, cursor.column).await {
+                log::debug!("Failed to set initial nvim cursor: {e}");
+            }
+        }
+        while session.is_connected() {
+            if let Ok((line, column)) = session.get_cursor().await {
+                result.final_cursor = Some(browser_scripting::CursorPosition { line, column });
+            }
+            if let Ok(ft) = session.get_filetype().await {
+                if !ft.is_empty() && ft != "text" {
+                    result.filetype = Some(ft);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let wait = async {
+        while editor_process_exists(session.process_id) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::pin!(wait);
+    tokio::select! {
+        () = &mut wait => {}
+        () = observe => wait.await,
+    }
+    result
 }
 
 /// Handle a live sync update from nvim
@@ -387,7 +379,10 @@ fn handle_live_sync_update(
                 sync_flag.store(true, Ordering::SeqCst);
                 log::info!("Live sync (AX): updated text field ({} chars)", text.len());
             }
-            Err(e) => log::debug!("Accessibility live sync failed: {}", e),
+            Err(e) => {
+                sync_flag.store(false, Ordering::SeqCst);
+                log::debug!("Accessibility live sync failed: {}", e);
+            }
         }
     }
 }
@@ -408,8 +403,7 @@ fn spawn_completion_handler(
             return;
         };
 
-        // Wait for RPC thread to finish - this detects nvim exit via socket removal
-        // This is faster than waiting for process exit on Cmd+W window close
+        // Wait for the editor and the last live sync update.
         log::info!("Waiting for nvim to exit (via RPC thread)");
         let rpc_result = rpc_handle.join().ok().flatten();
         let final_cursor = rpc_result.as_ref().and_then(|r| r.final_cursor);
@@ -499,6 +493,20 @@ fn spawn_completion_handler(
     });
 }
 
+/// Keep the original line endings on discard. Neovim adds one newline on write.
+fn read_edit_file(path: &Path, initial_mtime: SystemTime) -> Result<(bool, String), String> {
+    let modified = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map_err(|e| format!("Failed to get current file mtime: {e}"))?
+        != initial_mtime;
+    let mut text =
+        std::fs::read_to_string(path).map_err(|e| format!("Failed to read temp file: {e}"))?;
+    if modified && text.ends_with('\n') {
+        text.pop();
+    }
+    Ok((modified, text))
+}
+
 /// Complete the edit session: clean up temp file and optionally restore text via clipboard
 fn complete_edit_session(
     manager: &EditSessionManager,
@@ -532,34 +540,16 @@ fn complete_edit_session(
         live_sync_worked
     ));
 
-    // Check if file was modified by comparing modification times
-    let current_mtime = std::fs::metadata(&session.temp_file)
-        .and_then(|m| m.modified())
-        .map_err(|e| format!("Failed to get current file mtime: {}", e))?;
-
-    if current_mtime == session.file_mtime {
-        debug_log("File not modified (nvim quit without saving), skipping restoration");
+    if live_sync_worked {
         let _ = std::fs::remove_file(&session.temp_file);
+        debug_log("Live sync worked, skipping clipboard paste");
         return Ok(());
     }
 
-    let edited_text = std::fs::read_to_string(&session.temp_file)
-        .map_err(|e| format!("Failed to read temp file: {}", e))?;
-
-    // Strip trailing newline that nvim adds (fixeol option)
-    let edited_text = edited_text
-        .strip_suffix('\n')
-        .unwrap_or(&edited_text)
-        .to_string();
-
-    debug_log(&format!("Read {} chars from temp file", edited_text.len()));
-
-    // Clean up temp file
+    let (modified, edited_text) = read_edit_file(&session.temp_file, session.file_mtime)?;
     let _ = std::fs::remove_file(&session.temp_file);
-
-    // If live sync worked, text is already in the field - no need for clipboard paste
-    if live_sync_worked {
-        debug_log("Live sync worked, skipping clipboard paste");
+    if !modified {
+        debug_log("File not modified (nvim quit without saving), skipping restoration");
         return Ok(());
     }
 
@@ -575,4 +565,37 @@ fn complete_edit_session(
 
     debug_log("Successfully restored edited text");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rpc_failure_waits_for_the_launcher_editor_to_exit() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let wait = thread::spawn(move || wait_after_rpc_failure(Some(pid), Path::new("")));
+        thread::sleep(Duration::from_millis(150));
+        let returned_early = wait.is_finished();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        wait.join().unwrap();
+        assert!(!returned_early);
+    }
+
+    #[test]
+    fn discard_preserves_a_trailing_newline_and_save_strips_only_one() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::write(&path, "test\n\n").unwrap();
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let original = read_edit_file(&path, mtime).unwrap();
+        let saved = read_edit_file(&path, SystemTime::UNIX_EPOCH).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(original, (false, "test\n\n".to_string()));
+        assert_eq!(saved, (true, "test\n".to_string()));
+    }
 }
