@@ -444,6 +444,7 @@ export function ConfigTab({
 
       {scriptOnly && showScripts && (
         <CommunityScripts
+          launcher={launcher}
           onClose={() => setShowScripts(false)}
           onUse={(file) => {
             onUpdate({ custom_launcher: file })

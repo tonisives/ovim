@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { ShellPreview } from "./ShellPreview"
 
 interface Launcher {
   name: string
@@ -9,11 +11,12 @@ interface Launcher {
 }
 
 interface Props {
+  launcher: string
   onClose: () => void
   onUse: (file: string) => void
 }
 
-export function CommunityScripts({ onClose, onUse }: Props) {
+export function CommunityScripts({ launcher, onClose, onUse }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [scripts, setScripts] = useState<Launcher[]>([])
   const [selected, setSelected] = useState<Launcher | null>(null)
@@ -21,6 +24,10 @@ export function CommunityScripts({ onClose, onUse }: Props) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
+  // A local copy may have a numbered suffix if a previous version was edited.
+  const baseName = launcher.replace(/-(?:[2-9]|[1-9]\d+)\.sh$/, ".sh")
+  const current = scripts.find((script) => script.file === launcher)
+    ?? scripts.find((script) => script.file === baseName)
 
   useLayoutEffect(() => {
     const modal = dialog.current!
@@ -56,6 +63,16 @@ export function CommunityScripts({ onClose, onUse }: Props) {
     setSelected(script)
   }
 
+  async function openOnGitHub() {
+    if (!selected) return
+    setError("")
+    try {
+      await openUrl(`https://github.com/tonisives/ovim/blob/main/docs/examples/${selected.file}`)
+    } catch {
+      setError("Couldn’t open GitHub in your browser.")
+    }
+  }
+
   async function install() {
     if (!selected || !source || saving) return
     setSaving(true)
@@ -72,14 +89,17 @@ export function CommunityScripts({ onClose, onUse }: Props) {
   return (
     <dialog
       ref={dialog}
-      className="community-scripts"
+      className={selected ? "community-scripts script-preview" : "community-scripts"}
       aria-labelledby="community-title"
       onCancel={(event) => {
         event.preventDefault()
         if (!saving) onClose()
       }}
     >
-      <h3 id="community-title">{selected?.name ?? "Community scripts"}</h3>
+      <header>
+        <h3 id="community-title">{selected?.name ?? "Community scripts"}</h3>
+        {source && <button disabled={saving} onClick={openOnGitHub}>Open on GitHub</button>}
+      </header>
       <div aria-busy={loading}>
         {loading ? (
           <p role="status" className="script-loading">
@@ -90,7 +110,6 @@ export function CommunityScripts({ onClose, onUse }: Props) {
           <div className="script-load-error">
             <p role="alert">{error}</p>
             <button
-              className="browse-btn"
               onClick={() => {
                 setError("")
                 setLoading(true)
@@ -102,7 +121,7 @@ export function CommunityScripts({ onClose, onUse }: Props) {
         ) : selected ? (
           <>
             <p>{selected.description}</p>
-            <pre tabIndex={0}><code>{source}</code></pre>
+            <ShellPreview source={source} />
             <p>Ovim saves a local copy and runs it the next time you open Edit Popup.</p>
             {error && <p role="alert">{error}</p>}
           </>
@@ -111,14 +130,14 @@ export function CommunityScripts({ onClose, onUse }: Props) {
         ) : (
           <ul>
             {scripts.map((script) => (
-              <li key={script.file}>
+              <li key={script.file} aria-current={script === current || undefined}>
                 <div>
                   <strong>{script.name}</strong>
                   {script.maintainer && <span> by @{script.maintainer}</span>}
+                  {script === current && <span className="current-script">Current</span>}
                   <p>{script.description}</p>
                 </div>
                 <button
-                  className="browse-btn"
                   aria-label={`Preview ${script.name}`}
                   onClick={() => browse(script)}
                 >
@@ -131,15 +150,15 @@ export function CommunityScripts({ onClose, onUse }: Props) {
       </div>
       <footer>
         {selected && (
-          <button className="browse-btn" disabled={saving} onClick={() => browse(null)}>
+          <button className="script-back" disabled={saving} onClick={() => browse(null)}>
             Back
           </button>
         )}
-        <button className="browse-btn" disabled={saving} onClick={onClose}>
+        <button disabled={saving} onClick={onClose}>
           {selected ? "Cancel" : "Keep current script"}
         </button>
         {source && (
-          <button className="edit-script-btn" disabled={saving} onClick={install}>
+          <button className="btn-primary" disabled={saving} onClick={install}>
             {saving ? "Saving…" : "Use script"}
           </button>
         )}

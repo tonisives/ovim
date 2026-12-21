@@ -44,7 +44,8 @@
   gap: 8px;
 }
 
-.error-dialog-buttons button {
+.error-dialog-buttons button,
+.community-scripts button:not(.btn-primary) {
   padding: 6px 16px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
@@ -57,7 +58,8 @@
     border-color 0.15s;
 }
 
-.error-dialog-buttons button:hover {
+.error-dialog-buttons button:hover,
+.community-scripts button:not(.btn-primary):hover:not(:disabled) {
   background: var(--hover-bg);
   border-color: var(--accent-color);
 }
@@ -156,8 +158,20 @@
   background: rgba(0, 0, 0, 0.35);
 }
 
+.community-scripts.script-preview {
+  width: min(760px, 94vw);
+}
+
+.community-scripts header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
 .community-scripts h3 {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 16px;
 }
 
@@ -195,6 +209,12 @@
   color: color-mix(in srgb, var(--text-primary) 35%, var(--text-secondary));
 }
 
+.community-scripts li .current-script {
+  margin-left: 8px;
+  color: var(--accent-color);
+  font-weight: 500;
+}
+
 .community-scripts pre {
   padding: 12px;
   margin: 12px 0;
@@ -204,6 +224,19 @@
   user-select: text;
 }
 
+.script-preview code { font: inherit; }
+.script-preview .comment { color: #63636c; }
+.script-preview .string { color: #176740; }
+.script-preview .variable { color: #0559ad; }
+.script-preview .keyword { color: #9d2274; }
+
+@media (prefers-color-scheme: dark) {
+  .script-preview .comment { color: #a1a1aa; }
+  .script-preview .string { color: #84d5a1; }
+  .script-preview .variable { color: #85c6ff; }
+  .script-preview .keyword { color: #ff96c8; }
+}
+
 .community-scripts footer {
   display: flex;
   justify-content: flex-end;
@@ -211,8 +244,21 @@
   margin-top: 16px;
 }
 
+.community-scripts .script-back {
+  margin-right: auto;
+}
+
+.community-scripts .btn-primary {
+  border: 1px solid var(--accent-color);
+}
+
 .community-scripts button {
-  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.community-scripts button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .script-loading {
