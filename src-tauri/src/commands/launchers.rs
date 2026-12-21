@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::State;
 
-const EXAMPLES: &str = "https://raw.githubusercontent.com/tonisives/ovim/main/docs/examples";
+const LAUNCHERS_URL: &str = "https://raw.githubusercontent.com/tonisives/ovim/main/etc/launchers";
 const MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Deserialize, Serialize)]
@@ -55,7 +55,7 @@ async fn download(file: &str) -> Result<String, String> {
         .build()
         .map_err(|e| e.to_string())?;
     let mut response = client
-        .get(format!("{EXAMPLES}/{file}"))
+        .get(format!("{LAUNCHERS_URL}/{file}"))
         .send()
         .await
         .map_err(|_| "Couldn’t reach GitHub. Check your connection and try again.")?;
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn catalog_lists_existing_scripts() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/examples");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../etc/launchers");
         let json = std::fs::read_to_string(dir.join("launchers.json")).unwrap();
         for entry in parse_catalog(&json).unwrap() {
             let script = std::fs::read_to_string(dir.join(entry.file)).unwrap();

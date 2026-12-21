@@ -67,7 +67,7 @@ export function CommunityScripts({ launcher, onClose, onUse }: Props) {
     if (!selected) return
     setError("")
     try {
-      await openUrl(`https://github.com/tonisives/ovim/blob/main/docs/examples/${selected.file}`)
+      await openUrl(`https://github.com/tonisives/ovim/blob/main/etc/launchers/${selected.file}`)
     } catch {
       setError("Couldn’t open GitHub in your browser.")
     }

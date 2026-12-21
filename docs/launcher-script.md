@@ -42,10 +42,10 @@ Ovim copies [bundled examples](../src-tauri/scripts/samples) to `~/Library/Appli
 
 ### Custom terminal
 
-Choosing **Custom terminal** opens **Community scripts**. Ovim loads the [list](examples/launchers.json) from GitHub. Click **Preview** to read the setup notes and script, then **Use script** to save and select a local copy. Ovim runs it the next time you open Edit Popup.
+Choosing **Custom terminal** opens **Community scripts**. Ovim loads the [list](../etc/launchers/launchers.json) from GitHub. Click **Preview** to read the setup notes and script, then **Use script** to save and select a local copy. Ovim runs it the next time you open Edit Popup.
 
-- [Rex Quick Terminal](examples/rex-quick-terminal.sh) opens Neovim over your shell. In [Rex Settings](https://www.superlogical.com/rex/docs/reference/mac-settings), enable **General > Client Info > Remote Control** and set **Interface > Quick Terminal > Host** to **This Mac**. If all workspace windows are closed, Ovim reopens one so Rex can show Quick Terminal. Hiding the popup keeps your edit running. Use the shortcut again to resume it, then `ZZ` to save or `:q!` to discard.
-- [Tako](examples/tako.sh) uses `takoctl run --` to start the editor.
+- [Rex Quick Terminal](../etc/launchers/rex-quick-terminal.sh) opens Neovim over your shell. In [Rex Settings](https://www.superlogical.com/rex/docs/reference/mac-settings), enable **General > Client Info > Remote Control** and set **Interface > Quick Terminal > Host** to **This Mac**. If all workspace windows are closed, Ovim reopens one so Rex can show Quick Terminal. Hiding the popup keeps your edit running. Use the shortcut again to resume it, then `ZZ` to save or `:q!` to discard.
+- [Tako](../etc/launchers/tako.sh) uses `takoctl run --` to start the editor.
 
 Installed scripts work offline. To update one, open **Community scripts** again and preview the latest version. If the contents differ, Ovim saves a numbered copy and keeps your edits. Use **Launcher script** to switch between copies or return to `terminal-launcher.sh`.
 
@@ -67,7 +67,7 @@ Trigger Edit Popup from a text field. Use `:wq` to save or `:q!` to discard chan
 
 #### Share a script
 
-Open a pull request with your `.sh` file in [docs/examples](examples) and an entry in [launchers.json](examples/launchers.json). Use lowercase letters, digits, hyphens or underscores for the filename before `.sh`. Include setup notes in comments at the top of the script. Add your GitHub username as `maintainer` if you’ll maintain it.
+Open a pull request with your `.sh` file in [etc/launchers](../etc/launchers) and an entry in [launchers.json](../etc/launchers/launchers.json). Use lowercase letters, digits, hyphens or underscores for the filename before `.sh`. Include setup notes in comments at the top of the script. Add your GitHub username as `maintainer` if you’ll maintain it.
 
 Test saving and discarding from a text field. Once the PR merges, the script appears in the picker without an Ovim release.
 
