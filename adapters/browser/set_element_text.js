@@ -96,15 +96,17 @@
 
   // === CodeMirror 6 Handler ===
   function tryCodeMirror6(el, text) {
-    var cmView = el.closest(".cm-editor");
-    if (cmView && cmView.cmView) {
-      var view = cmView.cmView;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: text },
-      });
-      return "ok_cm6";
+    var content = el.closest(".cm-editor .cm-content");
+    if (!content) return null;
+    var view = content.cmTile?.view || content.cmView?.view ||
+      content.closest(".cm-editor").cmView;
+    if (!view?.state?.doc || typeof view.dispatch !== "function") {
+      return content.querySelector(".cm-gap, .cm-foldPlaceholder") ? "incomplete_cm6" : null;
     }
-    return null;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+    });
+    return "ok_cm6";
   }
 
   // === CodeMirror 5 Handler ===
@@ -234,7 +236,21 @@
     el.dispatchEvent(inputEvent);
     if (el.innerText !== prevText) return "ok_replacement";
 
-    // Last resort: set innerText directly
+    // Without an exposed EditorView, innerText drops the final empty line.
+    if (el.matches(".cm-editor .cm-content")) {
+      var fragment = document.createDocumentFragment();
+      text.split(String.fromCharCode(10)).forEach(function (value) {
+        var line = document.createElement("div");
+        line.className = "cm-line";
+        if (value) line.textContent = value;
+        else line.appendChild(document.createElement("br"));
+        fragment.appendChild(line);
+      });
+      el.replaceChildren(fragment);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return "ok_cm6_dom";
+    }
+
     el.innerText = text;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     return "ok_innertext_" + editorInfo;
@@ -257,7 +273,10 @@
 
   // === Main Logic ===
 
-  var text = atob("{{BASE64_TEXT}}");
+  var bytes = Uint8Array.from(atob("{{BASE64_TEXT}}"), function (c) {
+    return c.charCodeAt(0);
+  });
+  var text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 
   // If we have a cached element ID, try to use it (Draft.js support)
   var targetId = "{{TARGET_ELEMENT_ID}}";
@@ -294,10 +313,10 @@
   var editorInfo = detectEditorType();
   var result;
 
-  result = tryMonaco(text);
+  result = tryCodeMirror6(el, text);
   if (result) return result;
 
-  result = tryCodeMirror6(el, text);
+  result = tryMonaco(text);
   if (result) return result;
 
   result = tryCodeMirror5(el, text);

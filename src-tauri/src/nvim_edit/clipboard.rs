@@ -94,6 +94,7 @@ pub fn capture_text_via_clipboard() -> Option<String> {
 /// Get current clipboard content
 fn get_clipboard_content() -> Option<String> {
     Command::new("pbpaste")
+        .env("LC_ALL", "en_US.UTF-8")
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
@@ -102,6 +103,7 @@ fn get_clipboard_content() -> Option<String> {
 /// Set clipboard content
 fn set_clipboard_content(text: &str) -> Result<(), String> {
     let mut pbcopy = Command::new("pbcopy")
+        .env("LC_ALL", "en_US.UTF-8")
         .stdin(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("Failed to spawn pbcopy: {}", e))?;
@@ -119,15 +121,6 @@ fn set_clipboard_content(text: &str) -> Result<(), String> {
 fn restore_clipboard_async(content: String) {
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
-        let _ = Command::new("pbcopy")
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut p| {
-                if let Some(mut stdin) = p.stdin.take() {
-                    use std::io::Write;
-                    let _ = stdin.write_all(content.as_bytes());
-                }
-                p.wait()
-            });
+        let _ = set_clipboard_content(&content);
     });
 }
