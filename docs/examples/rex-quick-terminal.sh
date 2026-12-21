@@ -64,16 +64,16 @@ done
 rows=$(plutil -extract rows raw -o - - <<< "$size")
 cols=$(plutil -extract columns raw -o - - <<< "$size")
 
-# Rex acknowledges zoom before it resizes the new pane. Wait for the original
-# dimensions so Neovim draws its first frame at full size.
-"$rex" split -s quick-terminal --wait --shell=none -- /bin/sh -ec '
+# With split --wait the CLI owns the pane and Rex.app cannot resize it
+# until the first keystroke. Let split disconnect and wait separately.
+block=$("$rex" split -s quick-terminal --shell=none -- /bin/sh -ec '
     "$6" zoom --on
+    # Give Rex.app time to apply the zoom before Neovim draws its first frame.
     for i in 1 2 3 4 5 6 7 8 9 10; do
         [ "$(stty size)" = "$7 $8" ] && break
         sleep 0.03
     done
-    # Some clients send the first resize only on keyboard input.
-    [ "$(stty size)" != "24 80" ] || stty rows "$7" cols "$8"
     "$1" launcher-handled --session "$2" --pid "$$"
     exec "$3" --listen "$4" "$5"
-' ovim "$OVIM_CLI" "$OVIM_SESSION_ID" "$editor" "$OVIM_SOCKET" "$OVIM_FILE" "$rex" "$rows" "$cols"
+' ovim "$OVIM_CLI" "$OVIM_SESSION_ID" "$editor" "$OVIM_SOCKET" "$OVIM_FILE" "$rex" "$rows" "$cols")
+"$rex" wait "$block"
