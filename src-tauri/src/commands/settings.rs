@@ -96,13 +96,8 @@ pub fn pick_app(app: AppHandle) -> Result<Option<String>, String> {
 /// Edit the script with the configured terminal or the default macOS text editor.
 #[tauri::command]
 pub fn open_launcher_script(state: State<AppState>) -> Result<(), String> {
-    // Ensure the script exists
-    let script_path = ensure_launcher_script()?;
-
-    // Get the user's configured settings
-    let settings = state.settings.lock().unwrap();
-    let mut nvim_edit_clone = settings.nvim_edit.clone();
-    drop(settings);
+    let mut nvim_edit_clone = state.settings.lock().unwrap().nvim_edit.clone();
+    let script_path = ensure_launcher_script(nvim_edit_clone.launcher_name())?;
 
     // Never run the launcher to edit itself.
     if nvim_edit_clone.terminal.eq_ignore_ascii_case("custom") {

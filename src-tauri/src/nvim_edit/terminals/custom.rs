@@ -45,7 +45,7 @@ pub fn run_launcher_script(
     geometry: Option<&WindowGeometry>,
     socket_path: Option<&Path>,
 ) -> LauncherResult {
-    let script_path = match ensure_launcher_script() {
+    let script_path = match ensure_launcher_script(settings.launcher_name()) {
         Ok(p) => p,
         Err(e) => return LauncherResult::Error(e),
     };

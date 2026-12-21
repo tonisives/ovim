@@ -1,0 +1,12 @@
+[
+  {
+    "name": "Rex Quick Terminal",
+    "description": "Open Neovim over your shell. Requires Remote Control in Rex Settings > General > Client Info.",
+    "file": "rex-quick-terminal.sh"
+  },
+  {
+    "name": "Tako",
+    "description": "Open the editor in a new Tako pane with takoctl.",
+    "file": "tako.sh"
+  }
+]

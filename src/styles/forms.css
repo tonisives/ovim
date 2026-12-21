@@ -11,19 +11,38 @@
   color: var(--text-primary);
 }
 
-.form-group select {
+.form-group :is(select, input[type="text"], input[type="number"]),
+.form-group :is(.current-key, .record-key-btn, .browse-btn, .edit-script-btn) {
+  height: 34px;
+  padding-block: 0;
+}
+
+.form-group :where(select, input[type="text"], input[type="number"]) {
   width: 100%;
-  max-width: 250px;
-  padding: 8px 12px;
+  padding-inline: 12px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--bg-secondary);
   font-size: 13px;
   color: var(--text-primary);
+}
+
+.form-group select,
+.form-group input[type="text"] {
+  max-width: 250px;
+}
+
+.form-group select {
+  /* WebKit's native menu button can ignore the field height. */
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%2386868b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+  background-repeat: no-repeat;
   cursor: pointer;
 }
 
-.form-group select:focus {
+.form-group :is(select, input[type="text"], input[type="number"]):focus {
   outline: none;
   border-color: var(--accent-color);
   box-shadow: 0 0 0 3px var(--accent-hover);
@@ -44,25 +63,7 @@
   cursor: pointer;
 }
 
-/* Text input */
-.form-group input[type="text"] {
-  width: 100%;
-  max-width: 250px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.form-group input[type="text"]:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px var(--accent-hover);
-}
-
-.form-group input[type="text"]:disabled {
+.form-group :is(select, input[type="text"], input[type="number"]):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -72,28 +73,6 @@
   margin-top: 4px;
   font-size: 11px;
   color: var(--text-secondary);
-}
-
-/* Number input */
-.form-group input[type="number"] {
-  width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.form-group input[type="number"]:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px var(--accent-hover);
-}
-
-.form-group input[type="number"]:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* Form row for side-by-side inputs */
@@ -205,4 +184,20 @@
   .resolved-path {
     color: #32d74b;
   }
+}
+
+.form-row.custom-terminal-row .form-group:first-child {
+  flex: 0 0 165px;
+  max-width: none;
+}
+
+.form-row.custom-terminal-row .form-group:nth-child(2) {
+  max-width: none;
+  min-width: 0;
+}
+
+#custom-launcher {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
 }

@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { invoke } from "@tauri-apps/api/core"
+import { CommunityScripts } from "./CommunityScripts"
 import type { NvimEditSettings, DoubleTapModifier } from "../SettingsApp"
 import {
   type PathValidation,
@@ -92,6 +93,18 @@ export function ConfigTab({
 }: Props) {
   const [showFiletypesModal, setShowFiletypesModal] = useState(false)
   const scriptOnly = nvimEdit.terminal === "custom"
+  const [showScripts, setShowScripts] = useState(false)
+  const [installed, setInstalled] = useState<string[]>([])
+  const launcher = scriptOnly ? nvimEdit.custom_launcher : ""
+
+  useEffect(() => {
+    if (!scriptOnly) return
+    let cancelled = false
+    invoke<string[]>("installed_launchers")
+      .then((files) => { if (!cancelled) setInstalled(files) })
+      .catch((e) => console.error("Failed to list installed launchers", e))
+    return () => { cancelled = true }
+  }, [scriptOnly, launcher])
 
   const handleRemoveFiletype = async (domain: string) => {
     try {
@@ -121,6 +134,7 @@ export function ConfigTab({
   }
 
   const handleTerminalChange = (newTerminal: string) => {
+    setShowScripts(newTerminal === "custom")
     onUpdate({
       terminal: newTerminal,
       terminal_path: "",
@@ -302,7 +316,7 @@ export function ConfigTab({
         </div>
       </div>
 
-      <div className={scriptOnly ? undefined : "form-row terminal-row"}>
+      <div className={scriptOnly ? "form-row custom-terminal-row" : "form-row terminal-row"}>
         <div className="form-group">
           <label htmlFor="terminal">
             Terminal
@@ -334,6 +348,32 @@ export function ConfigTab({
             <option value="custom">Custom terminal</option>
           </select>
         </div>
+
+        {scriptOnly && (
+          <div className="form-group">
+            <label htmlFor="custom-launcher">Launcher script</label>
+            <div className="path-input-row">
+              <select
+                id="custom-launcher"
+                value={launcher}
+                onChange={(e) => onUpdate({ custom_launcher: e.target.value })}
+                disabled={!nvimEdit.enabled}
+              >
+                <option value="">terminal-launcher.sh</option>
+                {launcher && !installed.includes(launcher) && <option>{launcher}</option>}
+                {installed.map((file) => <option key={file}>{file}</option>)}
+              </select>
+              <button
+                type="button"
+                className="browse-btn"
+                onClick={() => setShowScripts(true)}
+                disabled={!nvimEdit.enabled}
+              >
+                Community scripts…
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="form-group terminal-path-group" hidden={scriptOnly}>
           <label htmlFor="terminal-path">Path</label>
@@ -402,6 +442,17 @@ export function ConfigTab({
         </div>
       </div>
 
+      {scriptOnly && showScripts && (
+        <CommunityScripts
+          launcher={launcher}
+          onClose={() => setShowScripts(false)}
+          onUse={(file) => {
+            onUpdate({ custom_launcher: file })
+            setShowScripts(false)
+          }}
+        />
+      )}
+
       {!scriptOnly && nvimEdit.terminal !== "alacritty" && (
         <div className="alert alert-warning">
           Limited support. Please use Alacritty for best performance and tested compatibility.
@@ -452,8 +503,7 @@ export function ConfigTab({
             </button>
           </div>
           <span className="hint">
-            {scriptOnly && "Set your terminal command in "}
-            ~/Library/Application Support/ovim/terminal-launcher.sh
+            ~/Library/Application Support/ovim/{launcher ? `launchers/${launcher}` : "terminal-launcher.sh"}
           </span>
         </div>
       )}

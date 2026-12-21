@@ -3,6 +3,7 @@
 mod click_mode;
 mod indicator;
 mod keys;
+mod launchers;
 mod permissions;
 mod settings;
 mod updater;
@@ -13,6 +14,7 @@ mod widgets;
 pub use click_mode::*;
 pub use indicator::*;
 pub use keys::*;
+pub use launchers::*;
 pub use permissions::*;
 pub use settings::*;
 pub use updater::*;
