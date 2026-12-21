@@ -1,7 +1,7 @@
 [
   {
     "name": "Rex Quick Terminal",
-    "description": "Open Neovim in a new pane. Requires Remote Control in Rex Settings > General > Client Info.",
+    "description": "Open Neovim over your shell. Requires Remote Control in Rex Settings > General > Client Info.",
     "file": "rex-quick-terminal.sh"
   },
   {
