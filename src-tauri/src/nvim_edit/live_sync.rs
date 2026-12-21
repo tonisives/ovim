@@ -9,10 +9,11 @@ pub struct LiveSyncWorker {
 }
 
 impl LiveSyncWorker {
-    pub fn new(update: impl Fn(&[String]) + Send + 'static) -> Self {
+    pub fn new(original: String, update: impl Fn(&str) + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::channel::<Option<Vec<String>>>();
         let thread = thread::spawn(move || {
-            let mut last = None;
+            let mut last = original;
+            let mut initial = true;
             while let Ok(Some(mut lines)) = receiver.recv() {
                 // Full snapshots supersede each other. Skip stale snapshots
                 // accumulated while the browser was processing an update.
@@ -26,10 +27,14 @@ impl LiveSyncWorker {
                         }
                     }
                 }
-                // The final file usually matches the last live update.
-                if last.as_ref() != Some(&lines) {
-                    update(&lines);
-                    last = Some(lines);
+                // Attaching sends the whole buffer. Neovim omits the file's final
+                // newline from that snapshot, even when nothing has changed.
+                let text = lines.join("\n");
+                let unchanged_on_attach = initial && last.strip_suffix('\n') == Some(text.as_str());
+                initial = false;
+                if text != last && !unchanged_on_attach {
+                    update(&text);
+                    last = text;
                 }
                 if finished {
                     break;
@@ -64,12 +69,12 @@ mod tests {
         let resume = Mutex::new(resume_rx);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let captured = Arc::clone(&seen);
-        let worker = LiveSyncWorker::new(move |lines| {
-            if lines == ["first"] {
+        let worker = LiveSyncWorker::new(String::new(), move |text| {
+            if text == "first" {
                 started_tx.send(()).expect("signal start");
                 resume.lock().expect("resume lock").recv().expect("resume");
             }
-            captured.lock().expect("capture lock").push(lines.to_vec());
+            captured.lock().expect("capture lock").push(text.to_owned());
         });
         let sender = worker.sender();
         sender
@@ -83,9 +88,39 @@ mod tests {
         }
         resume_tx.send(()).expect("release worker");
         worker.finish();
+        assert_eq!(*seen.lock().expect("results"), ["first", "99"]);
+    }
+
+    #[test]
+    fn opening_and_quitting_an_unchanged_buffer_sends_no_update() {
+        for text in ["", "a\n\n\nb–c", "a\n\n\nb–c\n"] {
+            let (tx, rx) = mpsc::channel();
+            let worker = LiveSyncWorker::new(text.into(), move |_| tx.send(()).unwrap());
+            let buffer = text.strip_suffix('\n').unwrap_or(text);
+            worker
+                .sender()
+                .send(Some(buffer.split('\n').map(str::to_owned).collect()))
+                .unwrap();
+            worker.finish();
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn discard_restores_the_original_after_a_live_edit() {
+        let (tx, rx) = mpsc::channel();
+        let worker =
+            LiveSyncWorker::new("a\n".into(), move |text| tx.send(text.to_owned()).unwrap());
+        worker.sender().send(Some(vec!["edited".into()])).unwrap();
         assert_eq!(
-            *seen.lock().expect("results"),
-            vec![vec!["first".to_string()], vec!["99".to_string()]]
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+            "edited"
         );
+        worker
+            .sender()
+            .send(Some(vec!["a".into(), String::new()]))
+            .unwrap();
+        worker.finish();
+        assert_eq!(rx.try_recv().unwrap(), "a\n");
     }
 }

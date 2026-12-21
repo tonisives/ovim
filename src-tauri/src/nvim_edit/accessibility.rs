@@ -489,6 +489,14 @@ pub fn get_focused_element_text(app_bundle_id: &str) -> Option<String> {
         .get_attribute("AXDOMClassList")
         .map_or_else(Vec::new, |value| value.to_string_array());
 
+    // Chrome's AXValue can move indentation across lines in CodeMirror.
+    // Let the editor handle Cmd+A / Cmd+C when browser scripting is unavailable.
+    if classes.iter().any(|class| class == "cm-content")
+        && super::browser_scripting::is_browser_bundle(app_bundle_id)
+    {
+        return None;
+    }
+
     Some(remove_placeholder_text(
         text,
         placeholder.as_deref(),

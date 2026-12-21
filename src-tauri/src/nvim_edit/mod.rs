@@ -96,7 +96,7 @@ pub fn trigger_nvim_edit(
     // 7. Start edit session (writes temp file, spawns terminal)
     let session_id = manager.start_session(
         focus_context,
-        text.clone(),
+        text,
         settings.clone(),
         geometry,
         domain_key,
@@ -193,6 +193,7 @@ fn spawn_rpc_handler(
 ) -> thread::JoinHandle<Option<RpcResult>> {
     let socket_path = session.socket_path.clone();
     let edit_file = session.temp_file.clone();
+    let original_text = session.original_text.clone();
     let file_mtime = session.file_mtime;
     // Browser AXValue writes can change rendered text without updating editor state.
     // If scripting fails, leave the field intact and paste the saved file on exit.
@@ -225,9 +226,9 @@ fn spawn_rpc_handler(
             let cached_id_for_callback = Arc::clone(&cached_element_id);
             let target_for_callback = browser_target.clone();
 
-            let worker = live_sync::LiveSyncWorker::new(move |lines| {
+            let worker = live_sync::LiveSyncWorker::new(original_text, move |text| {
                 handle_live_sync_update(
-                    lines,
+                    text,
                     target_for_callback.as_ref(),
                     element_for_callback.as_ref(),
                     &sync_flag,
@@ -329,27 +330,23 @@ async fn track_editor(
 
 /// Handle a live sync update from nvim
 fn handle_live_sync_update(
-    lines: &[String],
+    text: &str,
     browser_target: Option<&browser_scripting::BrowserTarget>,
     focus_element: Option<&accessibility::AXElementHandle>,
     sync_flag: &AtomicBool,
     cached_element_id: &std::sync::Mutex<Option<String>>,
 ) {
-    let text = lines.join("\n");
-    let preview: String = text.lines().take(3).collect::<Vec<_>>().join("\\n");
     log::info!(
-        "Live sync update: {} lines, {} chars, browser={:?}, preview: {}",
-        lines.len(),
+        "Live sync update: {} bytes, browser={:?}",
         text.len(),
-        browser_target,
-        preview
+        browser_target
     );
 
     // For browsers, use browser scripting (JS) which works with code editors
     if let Some(target) = browser_target {
         // Get cached element ID if any
         let target_id = cached_element_id.lock().ok().and_then(|g| g.clone());
-        match browser_scripting::set_browser_element_text(target, &text, target_id.as_deref()) {
+        match browser_scripting::set_browser_element_text(target, text, target_id.as_deref()) {
             Ok(new_element_id) => {
                 sync_flag.store(true, Ordering::SeqCst);
                 log::info!(
@@ -374,7 +371,7 @@ fn handle_live_sync_update(
 
     // Native applications can synchronize through accessibility.
     if let Some(element) = focus_element {
-        match accessibility::set_element_text(element, &text) {
+        match accessibility::set_element_text(element, text) {
             Ok(()) => {
                 sync_flag.store(true, Ordering::SeqCst);
                 log::info!("Live sync (AX): updated text field ({} chars)", text.len());

@@ -95,5 +95,8 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+      - name: Test browser editing
+        run: node --test scripts/browser-edit.test.mjs
+
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --bins
